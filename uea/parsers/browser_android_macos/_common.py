@@ -211,3 +211,26 @@ def user_from_path(path: str) -> str | None:
 def shorten(text: str | None, limit: int = 120) -> str:
     text = (text or "").strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+def is_sqlite(path: Path) -> bool:
+    with open(path, "rb") as fh:
+        return fh.read(16) == SQLITE_MAGIC
+
+
+def parse_named_sqlite(evidence, evidence_id: str, filenames: Iterable[str], parse_db,
+                       logger) -> list:
+    """Run ``parse_db(local_path, evidence_id, source_path=...)`` on every file in the
+    evidence whose name is in ``filenames``. One bad file is logged and skipped."""
+    names = set(filenames)
+    out: list = []
+    for ev_path, local in iter_evidence_files(evidence,
+                                              lambda p: PurePosixPath(p).name in names):
+        try:
+            out.extend(parse_db(local, evidence_id, source_path=ev_path))
+        except Exception as exc:
+            logger.warning("%s: could not read %s: %s", logger.name, ev_path, exc)
+    return out
