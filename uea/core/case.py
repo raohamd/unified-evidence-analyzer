@@ -16,7 +16,7 @@ from pathlib import Path
 from uea import __version__
 from uea.core.case_db import CaseDB, EvidenceRecord, utcnow
 from uea.core.evidence import Evidence, EvidenceError, detect_kind, open_evidence
-from uea.core.hashing import VerifyResult, hash_evidence, verify
+from uea.core.hashing import VerifyResult, evidence_files, hash_evidence, verify
 from uea.core.runner import ParserInfo, ParserResult, discover_parsers, run_parser
 
 DB_NAME = "case.db"
@@ -81,8 +81,7 @@ class Case:
         kind = detect_kind(path)
         with open_evidence(path, kind=kind):  # fail early if it cannot be read
             pass
-        size = (sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-                if path.is_dir() else path.stat().st_size)
+        size = sum(p.stat().st_size for p in evidence_files(path))
         hashes = hash_evidence(path, progress=progress)
         rec = EvidenceRecord(
             evidence_id=self.db.next_evidence_id(), path=str(path), kind=kind,
@@ -122,7 +121,11 @@ class Case:
     def run_parsers(self, evidence_id: str, only: list[str] | None = None,
                     on_result: Callable[[ParserResult], None] | None = None,
                     examiner: str | None = None) -> list[ParserResult]:
-        """Run every (or the selected) parser on one evidence item and store artifacts."""
+        """Run every (or the selected) parser on one evidence item and store artifacts.
+
+        Running a parser again replaces its earlier artifacts, so nothing is duplicated. If it
+        fails, the earlier artifacts are kept.
+        """
         examiner = examiner or self.examiner
         selected = [p for p in self.parsers()
                     if not only or p.module in only or p.module.rsplit(".", 1)[-1] in only]
@@ -134,7 +137,7 @@ class Case:
                 run_id = self.db.start_parser_run(evidence_id, info.module)
                 res = run_parser(info, ev, evidence_id)
                 if res.status == "ok":
-                    self.db.add_artifacts(res.artifacts)
+                    self.db.replace_artifacts(evidence_id, info.module, res.artifacts)
                 self.db.finish_parser_run(run_id, res.status, len(res.artifacts), res.error)
                 results.append(res)
                 if on_result:

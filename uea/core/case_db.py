@@ -78,6 +78,8 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_type   ON artifacts(artifact_type);
 CREATE INDEX IF NOT EXISTS idx_artifacts_ev     ON artifacts(evidence_id);
 """
 
+BUCKETS = {"year": 4, "month": 7, "day": 10, "hour": 13, "minute": 16}
+
 ARTIFACT_COLUMNS = ("artifact_id", "evidence_id", "timestamp", "source", "artifact_type",
                     "description", "source_path", "source_hash", "parser", "timestamp_desc",
                     "user", "extra")
@@ -186,6 +188,18 @@ class CaseDB:
 
     # ------------------------------------------------------------------ artifacts
     def add_artifacts(self, artifacts: Iterable[Artifact]) -> int:
+        with self.conn:
+            return self._insert_artifacts(artifacts)
+
+    def replace_artifacts(self, evidence_id: str, parser: str,
+                          artifacts: Iterable[Artifact]) -> int:
+        """Swap one parser's artifacts for one evidence item, in a single transaction."""
+        with self.conn:
+            self.conn.execute("DELETE FROM artifacts WHERE evidence_id = ? AND parser = ?",
+                              (evidence_id, parser))
+            return self._insert_artifacts(artifacts)
+
+    def _insert_artifacts(self, artifacts: Iterable[Artifact]) -> int:
         rows = [
             (a.artifact_id, a.evidence_id, a.timestamp.isoformat(), a.source.value,
              a.artifact_type.value, a.description, a.source_path, a.source_hash,
@@ -196,24 +210,19 @@ class CaseDB:
             f"INSERT OR REPLACE INTO artifacts ({', '.join(ARTIFACT_COLUMNS)}) "
             f"VALUES ({', '.join('?' * len(ARTIFACT_COLUMNS))})", rows
         )
-        self.conn.commit()
         return len(rows)
 
-    def timeline(self, source: str | None = None, artifact_type: str | None = None,
-                 evidence_id: str | None = None, start: datetime | None = None,
-                 end: datetime | None = None, search: str | None = None,
-                 limit: int | None = None) -> list[Artifact]:
-        """Artifacts sorted by time, optionally filtered (used by the GUI and reports)."""
+    @staticmethod
+    def _where(source=None, artifact_type=None, evidence_id=None, start=None, end=None,
+               search=None, user=None, parser=None) -> tuple[str, list]:
         where, args = [], []
-        if source:
-            where.append("source = ?")
-            args.append(source)
-        if artifact_type:
-            where.append("artifact_type = ?")
-            args.append(artifact_type)
-        if evidence_id:
-            where.append("evidence_id = ?")
-            args.append(evidence_id)
+        for column, value in (("source", source), ("artifact_type", artifact_type),
+                              ("evidence_id", evidence_id), ("user", user), ("parser", parser)):
+            if value is None or value == "":
+                continue
+            values = [value] if isinstance(value, str) else list(value)
+            where.append(f"{column} IN ({', '.join('?' * len(values))})")
+            args += [getattr(v, "value", v) for v in values]
         if start:
             where.append("timestamp >= ?")
             args.append(start.astimezone(timezone.utc).isoformat())
@@ -221,23 +230,71 @@ class CaseDB:
             where.append("timestamp <= ?")
             args.append(end.astimezone(timezone.utc).isoformat())
         if search:
-            where.append("(description LIKE ? OR source_path LIKE ? OR user LIKE ?)")
-            args += [f"%{search}%"] * 3
-        sql = f"SELECT {', '.join(ARTIFACT_COLUMNS)} FROM artifacts"
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY timestamp, artifact_id"
-        if limit:
-            sql += f" LIMIT {int(limit)}"
-        out = []
-        for r in self.conn.execute(sql, args):
-            d = dict(r)
-            d["extra"] = json.loads(d["extra"] or "{}")
-            out.append(Artifact.from_dict(d))
-        return out
+            text = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where.append("(description LIKE ? ESCAPE '\\' OR source_path LIKE ? ESCAPE '\\'"
+                         " OR user LIKE ? ESCAPE '\\')")
+            args += [f"%{text}%"] * 3
+        return (" WHERE " + " AND ".join(where) if where else ""), args
 
-    def count_artifacts(self) -> int:
-        return self.conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
+    @staticmethod
+    def _artifact(row: sqlite3.Row) -> Artifact:
+        d = dict(row)
+        d["extra"] = json.loads(d["extra"] or "{}")
+        return Artifact.from_dict(d)
+
+    def timeline(self, source: str | Iterable[str] | None = None,
+                 artifact_type: str | Iterable[str] | None = None,
+                 evidence_id: str | Iterable[str] | None = None, start: datetime | None = None,
+                 end: datetime | None = None, search: str | None = None,
+                 limit: int | None = None, offset: int = 0,
+                 user: str | Iterable[str] | None = None,
+                 parser: str | Iterable[str] | None = None,
+                 newest_first: bool = False) -> list[Artifact]:
+        """Artifacts sorted by time, optionally filtered (used by the GUI and reports).
+
+        ``source``, ``artifact_type``, ``evidence_id``, ``user`` and ``parser`` take one value
+        or a list (any of them matches). ``limit`` and ``offset`` give one page of results.
+        """
+        where, args = self._where(source, artifact_type, evidence_id, start, end, search, user,
+                                  parser)
+        direction = "DESC" if newest_first else "ASC"
+        sql = (f"SELECT {', '.join(ARTIFACT_COLUMNS)} FROM artifacts{where}"
+               f" ORDER BY timestamp {direction}, artifact_id LIMIT ? OFFSET ?")
+        rows = self.conn.execute(sql, [*args, int(limit) if limit else -1, int(offset)])
+        return [self._artifact(r) for r in rows]
+
+    def count_artifacts(self, **filters) -> int:
+        """Number of artifacts matching the same filters as ``timeline``."""
+        where, args = self._where(**filters)
+        return self.conn.execute(f"SELECT COUNT(*) FROM artifacts{where}", args).fetchone()[0]
+
+    def get_artifact(self, artifact_id: str) -> Artifact:
+        r = self.conn.execute(
+            f"SELECT {', '.join(ARTIFACT_COLUMNS)} FROM artifacts WHERE artifact_id = ?",
+            (artifact_id,)).fetchone()
+        if r is None:
+            raise KeyError(f"No artifact with id {artifact_id}")
+        return self._artifact(r)
+
+    def filter_values(self) -> dict[str, list[str]]:
+        """Values present in this case, for filling filter drop-downs."""
+        return {column: [r[0] for r in self.conn.execute(
+                    f"SELECT DISTINCT {column} FROM artifacts"
+                    f" WHERE {column} IS NOT NULL ORDER BY {column}")]
+                for column in ("source", "artifact_type", "evidence_id", "user", "parser")}
+
+    def histogram(self, bucket: str = "day", **filters) -> list[tuple[str, int]]:
+        """Events per year/month/day/hour/minute (UTC), for an activity chart.
+
+        Returns ``[("2026-11-21", 14), ...]``. Periods without events are left out.
+        """
+        if bucket not in BUCKETS:
+            raise ValueError(f"bucket must be one of {', '.join(BUCKETS)}")
+        where, args = self._where(**filters)
+        rows = self.conn.execute(
+            f"SELECT substr(timestamp, 1, {BUCKETS[bucket]}) AS t, COUNT(*) FROM artifacts{where}"
+            " GROUP BY t ORDER BY t", args)
+        return [(r[0], r[1]) for r in rows]
 
     def stats(self) -> list[dict]:
         """Artifact counts per evidence, platform and type."""
@@ -247,6 +304,17 @@ class CaseDB:
         return [dict(r) for r in self.conn.execute(sql)]
 
     # ------------------------------------------------------------------ export
+    def report_data(self, **filters) -> dict:
+        """Everything a report needs. ``filters`` (as in ``timeline``) pick the artifacts."""
+        return {
+            "case": self.get_info(),
+            "evidence": self.list_evidence(),
+            "custody_log": self.custody(),
+            "parser_runs": self.parser_runs(),
+            "stats": self.stats(),
+            "artifacts": self.timeline(**filters),
+        }
+
     def export_csv(self, path: str | Path, artifacts: Iterable[Artifact] | None = None) -> int:
         items = list(artifacts if artifacts is not None else self.timeline())
         with open(path, "w", newline="", encoding="utf-8") as f:

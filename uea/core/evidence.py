@@ -15,6 +15,9 @@ Parsers never care which kind they got. They receive an ``Evidence`` object and 
     ev.read_file(path)          the file's bytes
     ev.open_file(path)          a read-only file-like object
     ev.exists(path)
+    ev.read_entry(entry)        contents of a FileEntry, including deleted files
+    ev.temp_copy(path)          temporary real file, for libraries that need a path
+    ev.open_sqlite(path)        query a SQLite database stored in the evidence
 
 All paths inside evidence use '/' separators and start with '/'. Evidence is never
 written to.
@@ -23,8 +26,10 @@ written to.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import io
 import os
+import sqlite3
 import stat as stat_mod
 import tarfile
 import tempfile
@@ -32,8 +37,9 @@ import zipfile
 import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
@@ -78,14 +84,26 @@ class FileEntry:
         return PurePosixPath(self.path).name
 
 
-def _ts(value: float | int | None) -> datetime | None:
+def _ts(value: float | int | None, nano: int | None = 0) -> datetime | None:
     """Unix epoch seconds -> tz-aware UTC datetime (None for 0 / missing)."""
     if not value:
         return None
     try:
-        return datetime.fromtimestamp(value, tz=timezone.utc)
+        return (datetime.fromtimestamp(value, tz=timezone.utc)
+                + timedelta(microseconds=(nano or 0) // 1000))
     except (OverflowError, OSError, ValueError):
         return None
+
+
+def _fat_ts(value: int | None, nano: int | None = 0) -> datetime | None:
+    """FAT time -> the time as written on the disk, labelled UTC.
+
+    FAT stores local time without a zone. The Sleuth Kit converts it with the time zone of
+    the PC running the analysis, so the same image would give different times on different
+    PCs. This undoes that conversion; entries are flagged with ``extra["local_time"]``.
+    """
+    ts = _ts(value, nano)
+    return ts.astimezone().replace(tzinfo=timezone.utc) if ts else None
 
 
 def _norm(path: str) -> str:
@@ -151,6 +169,40 @@ class Evidence(ABC):
     # Shared helpers.
     def open_file(self, path: str) -> BinaryIO:
         return io.BytesIO(self.read_file(path))
+
+    def read_entry(self, entry: FileEntry) -> bytes:
+        """Contents of an entry from ``walk``/``find``.
+
+        Use this for deleted files in disk images: it reads by inode, not by path. The
+        space of a deleted file may have been reused, so treat the bytes as unverified.
+        """
+        return self.read_file(entry.path)
+
+    @contextmanager
+    def temp_copy(self, path: str) -> Iterator[Path]:
+        """Copy one evidence file to a temporary folder and yield the real path.
+
+        SQLite side files (-wal, -shm, -journal) are copied too when present. The copy is
+        deleted afterwards and the evidence itself is never opened for writing.
+        """
+        with tempfile.TemporaryDirectory(prefix="uea_", ignore_cleanup_errors=True) as d:
+            target = Path(d) / "evidence_file"
+            target.write_bytes(self.read_file(path))
+            for suffix in ("-wal", "-shm", "-journal"):
+                if self.exists(path + suffix):
+                    Path(str(target) + suffix).write_bytes(self.read_file(path + suffix))
+            yield target
+
+    @contextmanager
+    def open_sqlite(self, path: str) -> Iterator[sqlite3.Connection]:
+        """Open a SQLite database from the evidence (on a temporary copy)."""
+        with self.temp_copy(path) as real:
+            con = sqlite3.connect(real)
+            con.row_factory = sqlite3.Row
+            try:
+                yield con
+            finally:
+                con.close()
 
     def exists(self, path: str) -> bool:
         try:
@@ -277,7 +329,7 @@ class ZipEvidence(_IndexedEvidence):
             mtime = datetime(*info.date_time, tzinfo=timezone.utc)
             self._add(FileEntry(path=_norm(info.filename), size=info.file_size,
                                 is_dir=info.is_dir(), mtime=mtime,
-                                extra={"zip_time_is_local": True, "member": info.filename}))
+                                extra={"local_time": True, "member": info.filename}))
 
     def read_file(self, path: str) -> bytes:
         entry = self.stat(path)
@@ -365,6 +417,15 @@ def _ewf_img_info(path: Path):
     class EWFImgInfo(pytsk3.Img_Info):
         def __init__(self, handle):
             self._h = handle
+            # Hashes the acquisition tool stored inside the E01 (of the disk contents).
+            self.stored_hashes = {}
+            for name in ("MD5", "SHA1"):
+                try:
+                    value = handle.get_hash_value(name)
+                except OSError:
+                    value = None
+                if value:
+                    self.stored_hashes[name.lower()] = value.lower()
             super().__init__(url="", type=pytsk3.TSK_IMG_TYPE_EXTERNAL)
 
         def close(self):
@@ -472,16 +533,22 @@ class DiskImageEvidence(Evidence):
                 return fs, path[len(mount):] or "/"
         raise FileNotFoundError(path)
 
-    def _entry(self, vpath: str, meta, name_flags=None) -> FileEntry:
+    def _entry(self, vpath: str, meta, name_flags=None, fat: bool = False) -> FileEntry:
         pytsk3 = self._pytsk3
         if meta is None:
             return FileEntry(path=vpath, deleted=True)
         deleted = bool(name_flags is not None and name_flags == pytsk3.TSK_FS_NAME_FLAG_UNALLOC)
+        ts = _fat_ts if fat else _ts
         return FileEntry(
             path=vpath, size=meta.size, is_dir=meta.type == pytsk3.TSK_FS_META_TYPE_DIR,
-            mtime=_ts(meta.mtime), atime=_ts(meta.atime), ctime=_ts(meta.ctime),
-            crtime=_ts(meta.crtime), inode=meta.addr, deleted=deleted,
+            mtime=ts(meta.mtime, meta.mtime_nano), atime=ts(meta.atime, meta.atime_nano),
+            ctime=ts(meta.ctime, meta.ctime_nano), crtime=ts(meta.crtime, meta.crtime_nano),
+            inode=meta.addr, deleted=deleted, extra={"local_time": True} if fat else {},
         )
+
+    def _is_fat(self, fs) -> bool:
+        return any(fs is self._fs[p.mount] and "FAT" in p.fs_type
+                   for p in self.partitions if p.mount)
 
     def _walk_dir(self, fs, inner: str, prefix: str, seen: set) -> Iterator[FileEntry]:
         try:
@@ -497,7 +564,7 @@ class DiskImageEvidence(Evidence):
         for name, f in sorted(children, key=lambda c: c[0]):
             child_inner = inner.rstrip("/") + "/" + name
             vpath = (prefix.rstrip("/") + child_inner) if prefix != "/" else child_inner
-            entry = self._entry(vpath, f.info.meta, f.info.name.flags)
+            entry = self._entry(vpath, f.info.meta, f.info.name.flags, self._is_fat(fs))
             yield entry
             if entry.is_dir and entry.inode not in seen:
                 seen.add(entry.inode)
@@ -520,7 +587,7 @@ class DiskImageEvidence(Evidence):
             f = fs.open(inner)
         except OSError:
             raise FileNotFoundError(path) from None
-        return self._entry(_norm(path), f.info.meta)
+        return self._entry(_norm(path), f.info.meta, fat=self._is_fat(fs))
 
     def read_file(self, path: str) -> bytes:
         fs, inner = self._locate(path)
@@ -528,6 +595,39 @@ class DiskImageEvidence(Evidence):
             f = fs.open(inner)
         except OSError:
             raise FileNotFoundError(path) from None
+        return self._read_tsk(f)
+
+    def read_entry(self, entry: FileEntry) -> bytes:
+        if entry.inode is None:
+            return self.read_file(entry.path)
+        fs, _ = self._locate(entry.path)
+        try:
+            return self._read_tsk(fs.open_meta(inode=entry.inode))
+        except OSError:
+            raise FileNotFoundError(entry.path) from None
+
+    def media_hashes(self, progress=None) -> dict[str, str]:
+        """MD5 and SHA-1 of the disk contents (for E01: the decompressed contents)."""
+        md5, sha1 = hashlib.md5(), hashlib.sha1()
+        size, offset = self.img.get_size(), 0
+        while offset < size:
+            chunk = self.img.read(offset, min(1024 * 1024, size - offset))
+            if not chunk:
+                break
+            md5.update(chunk)
+            sha1.update(chunk)
+            offset += len(chunk)
+            if progress:
+                progress(offset)
+        return {"md5": md5.hexdigest(), "sha1": sha1.hexdigest()}
+
+    @property
+    def stored_hashes(self) -> dict[str, str]:
+        """Hashes stored inside an E01 when it was acquired ({} for raw images)."""
+        return getattr(self.img, "stored_hashes", {})
+
+    @staticmethod
+    def _read_tsk(f) -> bytes:
         size = f.info.meta.size
         out = bytearray()
         offset = 0
@@ -542,6 +642,7 @@ class DiskImageEvidence(Evidence):
     def describe(self) -> dict:
         return {
             "kind": self.kind, "path": str(self.path), "size_bytes": self.img.get_size(),
+            **{f"stored_{k}": v for k, v in self.stored_hashes.items()},
             "partition_table": self.partition_table or "none",
             "partitions": [p.__dict__ for p in self.partitions],
         }

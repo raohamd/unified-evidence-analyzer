@@ -9,6 +9,7 @@
     python -m uea timeline cases/CASE-001 --source linux --limit 20
     python -m uea stats cases/CASE-001
     python -m uea verify cases/CASE-001
+    python -m uea verify-image evidence/laptop.E01
     python -m uea custody cases/CASE-001
     python -m uea export cases/CASE-001 --format csv -o timeline.csv
 
@@ -175,9 +176,23 @@ def cmd_verify(a):
     return 1 if failed else 0
 
 
+def cmd_verify_image(a):
+    with open_evidence(a.path) as ev:
+        if not getattr(ev, "stored_hashes", None):
+            print(bad("No stored hash") + f" in {a.path} (only E01 images carry one)")
+            return 1
+        actual, failed = ev.media_hashes(), 0
+        for algo, expected in ev.stored_hashes.items():
+            same = actual[algo] == expected
+            failed += not same
+            print((ok("MATCH   ") if same else bad("MISMATCH")) + f" {algo:<5} {actual[algo]}"
+                  + ("" if same else f"  (stored: {expected})"))
+    return 1 if failed else 0
+
+
 def cmd_parsers(a):
-    rows = [[p.module, p.name, ", ".join(p.kinds) if p.kinds else "all"]
-            for p in discover_parsers()]
+    rows = [[p.module, p.name, bad(p.load_error) if p.load_error else
+             ", ".join(p.kinds) if p.kinds else "all"] for p in discover_parsers()]
     table(rows, ["module", "name", "evidence kinds"], max_width=70)
 
 
@@ -283,6 +298,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("case")
     s.add_argument("evidence_id", nargs="?")
     s.set_defaults(func=cmd_verify)
+
+    s = sub.add_parser("verify-image", help="check an E01 against the hash stored inside it")
+    s.add_argument("path")
+    s.set_defaults(func=cmd_verify_image)
 
     s = sub.add_parser("parsers", help="list available parsers")
     s.set_defaults(func=cmd_parsers)

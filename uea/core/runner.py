@@ -32,6 +32,7 @@ class ParserInfo:
     name: str
     func: Callable
     kinds: tuple[str, ...] | None = None
+    load_error: str | None = None  # set when the module could not be imported
 
     def supports(self, kind: str) -> bool:
         return self.kinds is None or kind in self.kinds
@@ -53,7 +54,12 @@ def discover_parsers(package: str = "uea.parsers") -> list[ParserInfo]:
         short = mod.name.rsplit(".", 1)[-1]
         if short.startswith(("example", "_")):
             continue
-        module = importlib.import_module(mod.name)
+        try:
+            module = importlib.import_module(mod.name)
+        except Exception as e:  # noqa: BLE001 - one broken module must not stop the others
+            found.append(ParserInfo(mod.name, short, None,
+                                    load_error=f"cannot import: {type(e).__name__}: {e}"))
+            continue
         func = getattr(module, "parse", None)
         if callable(func):
             found.append(ParserInfo(
@@ -67,6 +73,8 @@ def discover_parsers(package: str = "uea.parsers") -> list[ParserInfo]:
 
 def run_parser(info: ParserInfo, ev: Evidence, evidence_id: str) -> ParserResult:
     """Run one parser safely: a crash in one parser never stops the others."""
+    if info.load_error:
+        return ParserResult(info.module, "error", error=info.load_error)
     if not info.supports(ev.kind):
         return ParserResult(info.module, "skipped", error=f"does not support {ev.kind}")
     t0 = time.perf_counter()
@@ -78,7 +86,7 @@ def run_parser(info: ParserInfo, ev: Evidence, evidence_id: str) -> ParserResult
         for a in result:
             if a.evidence_id != evidence_id:
                 raise ValueError(f"artifact evidence_id {a.evidence_id!r} != {evidence_id!r}")
-            a.parser = a.parser or info.module
+            a.parser = info.module  # re-running a parser replaces its rows by this name
         return ParserResult(info.module, "ok", result, time.perf_counter() - t0)
     except Exception as e:  # noqa: BLE001 - isolate parser failures
         tb = traceback.format_exception_only(type(e), e)[-1].strip()

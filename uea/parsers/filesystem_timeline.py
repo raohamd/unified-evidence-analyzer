@@ -35,7 +35,9 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
                 source_path=e.path,
                 parser=__name__,
                 timestamp_desc=_desc(flags),
-                extra={"macb": macb, "size": e.size, "inode": e.inode, "deleted": e.deleted},
+                extra={"macb": macb, "size": e.size, "inode": e.inode, "deleted": e.deleted,
+                       # True for FAT and ZIP: stored without a time zone, not real UTC
+                       "local_time": bool(e.extra.get("local_time"))},
             ))
     return out
 

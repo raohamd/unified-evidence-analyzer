@@ -59,12 +59,45 @@ def hash_folder(path: str | Path,
     return {a: hashlib.new(a, manifest).hexdigest() for a in algorithms}
 
 
+def evidence_files(path: str | Path) -> list[Path]:
+    """Every file that belongs to one evidence item.
+
+    A split E01 image (disk.E01, disk.E02, ...) is one item made of several files.
+    """
+    p = Path(path)
+    if p.is_dir():
+        return [f for f in p.rglob("*") if f.is_file()]
+    if p.suffix.lower() in {".e01", ".ex01"}:
+        try:
+            import pyewf
+            return [Path(f) for f in pyewf.glob(str(p))] or [p]
+        except (ImportError, OSError):
+            return [p]
+    return [p]
+
+
 def hash_evidence(path: str | Path, algorithms: tuple[str, ...] = DEFAULT_ALGORITHMS,
                   progress: ProgressFn | None = None) -> dict[str, str]:
-    """Hash any evidence source: a file (image/backup) or a folder."""
+    """Hash any evidence source: a file (image/backup), a split E01 set or a folder.
+
+    For a split E01 the segments are hashed in order as one continuous stream.
+    """
     p = Path(path)
     if p.is_dir():
         return hash_folder(p, algorithms)
+    segments = evidence_files(p)
+    if len(segments) > 1:
+        hashers = {a: hashlib.new(a) for a in algorithms}
+        done = 0
+        for seg in segments:
+            with open(seg, "rb") as f:
+                while chunk := f.read(CHUNK):
+                    for h in hashers.values():
+                        h.update(chunk)
+                    done += len(chunk)
+                    if progress:
+                        progress(done)
+        return {a: h.hexdigest() for a, h in hashers.items()}
     return hash_file(p, algorithms, progress)
 
 
