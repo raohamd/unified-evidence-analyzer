@@ -107,9 +107,12 @@ class Case:
         """Re-hash evidence and compare with acquisition hashes (logged either way)."""
         rec = self.db.get_evidence(evidence_id)
         result = verify(rec.path, rec.hashes)
-        status = "PASSED" if result.ok else "FAILED (" + ", ".join(result.mismatched) + " differ)"
-        self.db.log_custody(f"Integrity check {status}", evidence_id,
-                            examiner or self.examiner, f"SHA-256 now {result.actual.get('sha256')}")
+        if result.ok:
+            action, notes = "Integrity check PASSED", "all recorded hashes match"
+        else:
+            action = "Integrity check FAILED"
+            notes = ", ".join(result.mismatched) + " differ; SHA-256 now " + result.actual["sha256"]
+        self.db.log_custody(action, evidence_id, examiner or self.examiner, notes)
         return result
 
     # ------------------------------------------------------------------ parsing

@@ -230,7 +230,7 @@ def cmd_custody(a):
     with Case.open(a.case) as case:
         rows = [[r["id"], short_ts(r["at"]), r["evidence_id"] or "-", r["examiner"] or "",
                  r["action"], r["notes"] or ""] for r in case.db.custody(a.evidence_id)]
-        table(rows, ["#", "time (UTC)", "ev", "examiner", "action", "notes"], max_width=48)
+        table(rows, ["#", "time (UTC)", "ev", "examiner", "action", "notes"], max_width=40)
 
 
 def cmd_export(a):
