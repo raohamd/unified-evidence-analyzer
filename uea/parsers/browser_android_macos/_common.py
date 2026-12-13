@@ -91,6 +91,13 @@ def _norm(path: str) -> str:
     return path.replace("\\", "/")
 
 
+def is_image_api(evidence) -> bool:
+    """True for a core evidence object with ``walk()`` + ``open_file()`` (not a plain path,
+    which on Python 3.12+ also has a ``walk`` method)."""
+    return (not isinstance(evidence, (str, os.PathLike))
+            and hasattr(evidence, "walk") and hasattr(evidence, "open_file"))
+
+
 def iter_evidence_files(evidence, match) -> Iterator[tuple[str, Path]]:
     """Yield ``(path_in_evidence, local_path)`` for every file where ``match(path)`` is true.
 
@@ -99,7 +106,7 @@ def iter_evidence_files(evidence, match) -> Iterator[tuple[str, Path]]:
     evidence it is a temporary copy that is deleted when the generator moves on.
     """
     # 1. Future core API: evidence.walk() -> paths, evidence.open_file(path) -> bytes/file
-    if hasattr(evidence, "walk") and hasattr(evidence, "open_file"):
+    if is_image_api(evidence):
         for p in evidence.walk():
             ep = _norm(str(p))
             if match(ep):
@@ -211,6 +218,33 @@ def user_from_path(path: str) -> str | None:
 def shorten(text: str | None, limit: int = 120) -> str:
     text = (text or "").strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def plist_date(value) -> datetime | None:
+    """plistlib returns naive datetimes that are already UTC; make them tz-aware."""
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def evidence_mtime(evidence, ev_path: str, local: Path) -> datetime | None:
+    """Last-modified time of a file *inside the evidence* (not of a temp copy).
+
+    Uses ``evidence.stat(path)`` if the core loader provides it (object with ``st_mtime``
+    or dict with ``"mtime"``); for folder evidence it stats the real file.
+    """
+    if not is_image_api(evidence):  # folder/file evidence: the local file is the real one
+        return unix_s_to_utc(local.stat().st_mtime)
+    if hasattr(evidence, "stat"):
+        try:
+            st = evidence.stat(ev_path)
+        except Exception:
+            return None
+        mtime = st.get("mtime") if isinstance(st, dict) else getattr(st, "st_mtime", None)
+        if isinstance(mtime, datetime):
+            return mtime.astimezone(UTC) if mtime.tzinfo else mtime.replace(tzinfo=UTC)
+        return unix_s_to_utc(mtime)
+    return None  # image without stat(): the local file is only a temp copy
 
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
