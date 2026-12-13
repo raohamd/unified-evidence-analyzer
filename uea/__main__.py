@@ -1,9 +1,8 @@
 """Entry point: python -m uea"""
 
+import sys
 
-def main() -> None:
-    print("Unified Evidence Analyzer v0.1.0: not implemented yet")
-
+from uea.cli import main
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
