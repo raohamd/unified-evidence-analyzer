@@ -39,7 +39,8 @@ def test_roundtrip_dict():
 def test_case_db_timeline(tmp_path):
     db = CaseDB(tmp_path / "case.db")
     db.conn.execute(
-        "INSERT INTO evidence VALUES ('EV001','x.dd','raw',NULL,NULL,NULL,'now')"
+        "INSERT INTO evidence (evidence_id, path, kind, added_at)"
+        " VALUES ('EV001','x.dd','raw','now')"
     )
     later = make(timestamp=datetime(2024, 6, 1, tzinfo=timezone.utc))
     earlier = make()
