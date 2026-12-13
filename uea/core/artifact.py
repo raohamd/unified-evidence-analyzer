@@ -41,6 +41,7 @@ class ArtifactType(str, Enum):
     SMS = "sms"
     CALL_LOG = "call_log"
     CONTACT = "contact"
+    INSTANT_MESSAGE = "instant_message"  # WhatsApp, Signal, Telegram, ...
     PLIST = "plist"
     UNIFIED_LOG = "unified_log"
     # Generic

@@ -55,6 +55,7 @@ file systems, they appear as `/p1`, `/p2` and so on, so start search patterns wi
 | `evidence.find("*/Prefetch/*.pf")` | Matching files. Not case-sensitive, and `*` also matches `/`. |
 | `evidence.walk()` | Every file and folder |
 | `evidence.exists(path)` | `True` or `False` |
+| `evidence.stat(path)` | The entry for one path, e.g. `evidence.stat(path).mtime` for its last-modified time |
 | `evidence.read_file(path)` | The contents as `bytes` |
 | `evidence.open_file(path)` | A file object, e.g. for `Registry.Registry(...)` |
 | `evidence.temp_copy(path)` | A temporary real file, for libraries that need a path |
@@ -62,9 +63,11 @@ file systems, they appear as `/p1`, `/p2` and so on, so start search patterns wi
 | `evidence.read_entry(entry)` | Contents of an entry from `find` or `walk`. Use it for deleted files. |
 
 `find` and `walk` return entries with `path`, `name`, `size`, `is_dir`, `deleted`, `mtime`,
-`atime`, `ctime`, `crtime` and `extra`. Any of the four times can be `None`. When
-`entry.extra.get("local_time")` is true (FAT and ZIP), the time was stored without a time zone, so
-it is the device's local time and not real UTC.
+`atime`, `ctime`, `crtime` and `extra`. `str(entry)` is its path. `walk` also returns folders and
+deleted files, so check `is_dir` and `deleted` before you open an entry by path.
+
+Any of the four times can be `None`. When `entry.extra.get("local_time")` is true (FAT and ZIP), the
+time was stored without a time zone, so it is the device's local time and not real UTC.
 
 ```python
 # Windows event log: python-evtx needs a real file

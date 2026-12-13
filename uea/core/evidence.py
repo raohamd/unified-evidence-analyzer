@@ -15,6 +15,7 @@ Parsers never care which kind they got. They receive an ``Evidence`` object and 
     ev.read_file(path)          the file's bytes
     ev.open_file(path)          a read-only file-like object
     ev.exists(path)
+    ev.stat(path)               FileEntry with size and times, e.g. .mtime (last modified)
     ev.read_entry(entry)        contents of a FileEntry, including deleted files
     ev.temp_copy(path)          temporary real file, for libraries that need a path
     ev.open_sqlite(path)        query a SQLite database stored in the evidence
@@ -82,6 +83,15 @@ class FileEntry:
     @property
     def name(self) -> str:
         return PurePosixPath(self.path).name
+
+    @property
+    def st_mtime(self) -> float | None:
+        """``mtime`` as Unix seconds, the name and unit ``os.stat`` uses."""
+        return self.mtime.timestamp() if self.mtime else None
+
+    def __str__(self) -> str:
+        """The path, so ``str(entry)`` can be passed to ``open_file``."""
+        return self.path
 
 
 def _ts(value: float | int | None, nano: int | None = 0) -> datetime | None:

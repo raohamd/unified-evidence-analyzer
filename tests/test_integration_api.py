@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from uea.core import timeutil
-from uea.core.artifact import Artifact
+from uea.core.artifact import Artifact, ArtifactType
 from uea.core.case import Case
 from uea.core.evidence import open_evidence
 from uea.core.runner import ParserInfo, discover_parsers, run_parser
@@ -168,3 +168,26 @@ def test_worker_thread_with_its_own_case(case):
     t.join()
     assert errors == []
     assert case.db.count_artifacts() > 0
+
+
+@pytest.mark.parametrize("name", ["windows_c_drive", "macos_collection.zip",
+                                  "android_backup.ab", "usb_stick.dd", "usb_stick.E01"])
+def test_path_based_parsers_can_use_any_evidence(samples, name):
+    """walk() -> str(entry) -> open_file() and stat() work on every kind of evidence."""
+    with open_evidence(samples["dir"] / name) as ev:
+        files = [e for e in ev.walk() if not e.is_dir and not e.deleted and e.mtime]
+        assert files
+        for e in files:
+            assert str(e) == e.path
+            with ev.open_file(str(e)) as f:
+                assert len(f.read()) == e.size
+            st = ev.stat(str(e))
+            assert st.mtime == e.mtime
+            assert st.st_mtime == e.mtime.timestamp()
+
+
+def test_instant_message_type_is_stored(case):
+    case.db.add_artifacts([art(1, source="android",
+                               artifact_type=ArtifactType.INSTANT_MESSAGE)])
+    rows = case.db.timeline(artifact_type="instant_message")
+    assert [r.artifact_type for r in rows] == [ArtifactType.INSTANT_MESSAGE]
