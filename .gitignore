@@ -1,0 +1,48 @@
+# ---- Evidence & case data: NEVER commit ----
+evidence/*
+!evidence/README.md
+cases/*
+!cases/README.md
+*.dd
+*.raw
+*.img
+*.E01
+*.e01
+*.Ex01
+*.L01
+*.aff
+*.aff4
+*.vmdk
+*.vhd
+*.vhdx
+*.ab
+*.mem
+*.dmp
+*.db
+*.sqlite
+*.sqlite3
+
+# ---- Reports generated from real cases ----
+output/
+reports_out/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- Editors / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+.env

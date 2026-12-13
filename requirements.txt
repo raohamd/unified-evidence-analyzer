@@ -1,0 +1,13 @@
+# Core: evidence access
+pytsk3>=20250801          # The Sleuth Kit bindings (raw/dd images, file systems)
+libewf-python>=20250101   # E01 (EnCase) images, imported as `pyewf`
+
+# Windows / Linux parsers
+python-registry>=1.3.1    # Windows registry hives
+python-evtx>=0.8.1        # Windows .evtx event logs
+
+# macOS parsers (plistlib is in the standard library)
+
+# GUI + reporting
+PySide6>=6.7
+Jinja2>=3.1

@@ -1,0 +1,145 @@
+# Unified Evidence Analyzer
+
+A Python digital forensics tool that loads disk images and device backups from **Windows, Linux,
+macOS and Android**, extracts artifacts from each, and merges them into **one unified timeline**
+with an **HTML/PDF report**.
+
+Final-year project. Team of 4.
+
+## Team and ownership
+
+| Member | Area | Folder |
+|---|---|---|
+| **Hamd** (lead) | Core engine: evidence loading (pytsk3 / libewf), hashing, chain of custody, SQLite case DB, shared artifact format, repo + integration | `uea/core/` |
+| **Ahmed** | Windows + Linux artifacts: registry, event logs, prefetch, LNK, syslog/auth.log, shell history | `uea/parsers/windows_linux/` |
+| **Hafsah** | Browser (Chrome/Firefox/Edge), Android (SMS, calls, contacts), macOS (plists, unified logs) | `uea/parsers/browser_android_macos/` |
+| **Ali** | GUI, timeline view, reporting (HTML/PDF) | `uea/gui/`, `uea/reporting/` |
+
+## Project layout
+
+```
+uea/
+  core/
+    artifact.py      # shared Artifact record format (everyone uses this)
+    evidence.py      # open raw/E01 images, folders, Android backups
+    hashing.py       # MD5/SHA-1/SHA-256 of evidence and files
+    case_db.py       # SQLite case DB: evidence, chain of custody, artifacts
+  parsers/
+    windows_linux/          # Ahmed
+    browser_android_macos/  # Hafsah
+  gui/                      # Ali
+  reporting/                # Ali (templates/ for HTML reports)
+tests/
+evidence/   # local test images (git-ignored)
+cases/      # local case databases (git-ignored)
+docs/
+```
+
+## How the pieces fit
+
+```
+evidence image / backup
+      │  uea.core.evidence  (open + hash + log custody)
+      ▼
+parsers (windows_linux, browser_android_macos)  ──►  list[Artifact]
+      │
+      ▼
+uea.core.case_db (SQLite)  ──►  GUI timeline (Ali)  ──►  HTML/PDF report (Ali)
+```
+
+## Shared artifact record format
+
+Every parser returns `list[Artifact]` (defined in `uea/core/artifact.py`). This is the contract
+between all four modules. Changes to it need Hamd's review.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `timestamp` | `datetime` (tz-aware) | yes | When the event happened. Converted to UTC automatically. Naive datetimes are rejected. |
+| `source` | `SourcePlatform` | yes | `windows`, `linux`, `macos`, `android`, `browser`, `unknown` |
+| `artifact_type` | `ArtifactType` | yes | e.g. `registry`, `event_log`, `prefetch`, `browser_history`, `sms`, `plist`, ... |
+| `description` | `str` | yes | One-line human-readable summary shown on the timeline |
+| `evidence_id` | `str` | yes | ID of the evidence item in the case DB |
+| `source_path` | `str` | no | Path of the file inside the evidence it came from |
+| `source_hash` | `str` | no | SHA-256 of that source file |
+| `parser` | `str` | no | Parser module that produced it (use `__name__`) |
+| `timestamp_desc` | `str` | no | Meaning of the timestamp: `Created`, `Last Run`, `Last Visited`, ... |
+| `user` | `str` | no | User account associated with the event |
+| `extra` | `dict` | no | Parser-specific fields (must be JSON-serialisable) |
+| `artifact_id` | `str` | auto | UUID, generated automatically |
+
+Example:
+
+```python
+from datetime import datetime, timezone
+from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
+
+Artifact(
+    timestamp=datetime(2024, 3, 2, 14, 5, tzinfo=timezone.utc),
+    source=SourcePlatform.WINDOWS,
+    artifact_type=ArtifactType.PREFETCH,
+    description="CMD.EXE executed (run count 7)",
+    evidence_id="EV001",
+    source_path="/Windows/Prefetch/CMD.EXE-0BD30981.pf",
+    parser=__name__,
+    timestamp_desc="Last Run",
+    extra={"run_count": 7},
+)
+```
+
+A template parser is in `uea/parsers/windows_linux/example_parser.py`.
+
+## Setup on Windows
+
+1. Install **Python 3.12** (3.11 also fine) from python.org. Tick *Add python.exe to PATH*.
+2. Install **Git** and clone:
+   ```powershell
+   git clone https://github.com/raohamd/unified-evidence-analyzer.git
+   cd unified-evidence-analyzer
+   ```
+3. Create and activate a virtual environment:
+   ```powershell
+   py -3.12 -m venv .venv
+   .venv\Scripts\Activate.ps1
+   # If PowerShell blocks scripts: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   python -m pip install --upgrade pip
+   ```
+4. Install dependencies:
+   ```powershell
+   pip install -r requirements-dev.txt
+   ```
+   `pytsk3` and `libewf-python` currently publish prebuilt Windows wheels for Python 3.10 to 3.14,
+   so no compiler should be needed. If pip ever tries to *build* them from source and fails,
+   install **Visual Studio Build Tools** ("Desktop development with C++" workload) and retry,
+   or use the WSL2 fallback below.
+5. Check it works:
+   ```powershell
+   python -c "import pytsk3, pyewf; print('ok')"
+   pytest
+   python -m uea
+   ```
+
+### WSL2 fallback (if pytsk3/libewf won't install on Windows)
+
+```powershell
+wsl --install -d Ubuntu
+```
+Then inside Ubuntu:
+```bash
+sudo apt update && sudo apt install -y python3-venv python3-dev build-essential
+git clone https://github.com/raohamd/unified-evidence-analyzer.git
+cd unified-evidence-analyzer
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+```
+Windows drives are visible at `/mnt/c/...`, so you can keep images on Windows and analyse them
+from WSL. For the GUI under WSL, Windows 11 WSLg displays Qt windows automatically.
+
+## Test data
+
+Never commit evidence. Use public images, for example NIST CFReDS
+(https://cfreds.nist.gov) and Digital Corpora (https://digitalcorpora.org), and keep them in
+`evidence/` locally or in the team Google Drive.
+
+## Working together
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): branch per member, PR into `main`, one reviewer, tests pass.
