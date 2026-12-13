@@ -7,6 +7,9 @@ Creates (all fake data for an invented "data exfiltration" scenario, 20-22 Nov 2
     windows_c_drive/       logical folder copy of a Windows C: drive (Chrome history, prefetch)
     macos_collection.zip   zip of macOS preference plists
     android_backup.ab      'adb backup' file with an SMS database
+    usb_stick.dd           raw disk image: MBR partition table + FAT16 file system,
+                           including one deleted file (works on every OS)
+    usb_stick.E01          the same disk as an EnCase E01 image
     linux_disk.img         raw disk image: MBR partition table + ext4 file system,
                            including one deleted file (needs mkfs.ext4 + debugfs,
                            i.e. Linux or WSL; skipped on plain Windows)
@@ -30,6 +33,8 @@ import zipfile
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
+
+from disk_images import build_usb_image, write_e01
 
 
 def utc(*a) -> datetime:
@@ -133,6 +138,20 @@ def make_android(path: Path) -> None:
     path.write_bytes(header + zlib.compress(buf.getvalue()))
 
 
+# ------------------------------------------------------------------ USB stick (raw + E01)
+def make_usb(raw_path: Path, e01_path: Path) -> None:
+    media = build_usb_image([
+        ("README.TXT", b"Bob's USB stick\r\n", datetime(2026, 10, 2, 9, 30), False),
+        ("BACKUP/CUSTLIST.7Z", b"7z\xbc\xaf\x27\x1c" + bytes(range(256)) * 40,
+         datetime(2026, 11, 21, 22, 50), False),
+        ("BACKUP/PLAN.TXT", b"wipe this stick on saturday\r\n",
+         datetime(2026, 11, 21, 22, 55), True),
+    ])
+    raw_path.write_bytes(media)
+    write_e01(e01_path, media, case_number="DEMO", evidence_number="USB-1", examiner="Hamd",
+              description="Synthetic USB stick")
+
+
 # ------------------------------------------------------------------ Linux disk image
 def make_linux_image(path: Path) -> bool:
     if not (shutil.which("mkfs.ext4") and shutil.which("debugfs")):
@@ -186,6 +205,9 @@ def main(out: str = "evidence") -> int:
     print("  macos_collection.zip   zip archive (macOS)")
     make_android(root / "android_backup.ab")
     print("  android_backup.ab      Android backup (adb)")
+    make_usb(root / "usb_stick.dd", root / "usb_stick.E01")
+    print("  usb_stick.dd           raw disk image, MBR + FAT16 (USB stick)")
+    print("  usb_stick.E01          the same USB stick as an E01 image")
     if make_linux_image(root / "linux_disk.img"):
         print("  linux_disk.img         raw disk image, MBR + ext4 (Linux)")
     return 0

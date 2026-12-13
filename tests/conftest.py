@@ -25,6 +25,7 @@ def samples(tmp_path_factory):
     tool.make_windows(out / "windows_c_drive")
     tool.make_macos(out / "macos_collection.zip")
     tool.make_android(out / "android_backup.ab")
+    tool.make_usb(out / "usb_stick.dd", out / "usb_stick.E01")
     has_ext4 = bool(shutil.which("mkfs.ext4") and shutil.which("debugfs"))
     if has_ext4:
         tool.make_linux_image(out / "linux_disk.img")
