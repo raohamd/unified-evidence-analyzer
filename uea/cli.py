@@ -69,7 +69,8 @@ def table(rows: list[list], headers: list[str], max_width: int = 60) -> None:
 
     cells = [[cut(v) for v in r] for r in rows]
     widths = [max([len(h)] + [vlen(r[i]) for r in cells]) for i, h in enumerate(headers)]
-    print("  ".join(c(h.ljust(w), "1") for h, w in zip(headers, widths, strict=True)).rstrip())
+    print("  ".join(c(h, "1") + " " * (w - len(h))
+                    for h, w in zip(headers, widths, strict=True)).rstrip())
     print("  ".join("-" * w for w in widths))
     for r in cells:
         print("  ".join(v + " " * (w - vlen(v)) for v, w in zip(r, widths, strict=True)).rstrip())
@@ -211,7 +212,7 @@ def cmd_timeline(a):
         rows = [[short_ts(x.timestamp.isoformat()), x.evidence_id, x.source.value,
                  x.artifact_type.value, x.timestamp_desc or "", x.description] for x in items]
         table(rows, ["timestamp (UTC)", "ev", "platform", "type", "meaning", "description"],
-              max_width=52)
+              max_width=48)
         print(dim(f"{len(items)} event(s) shown"))
 
 
