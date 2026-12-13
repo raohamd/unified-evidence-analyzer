@@ -62,7 +62,9 @@ def sqlite_bytes(build) -> bytes:
 # ------------------------------------------------------------------ Windows folder
 def chrome_history(con):
     con.execute("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT,"
-                " visit_count INTEGER, last_visit_time INTEGER)")
+                " visit_count INTEGER, typed_count INTEGER DEFAULT 0, last_visit_time INTEGER)")
+    con.execute("CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER,"
+                " from_visit INTEGER, transition INTEGER, visit_duration INTEGER)")
     # Chrome/WebKit time = microseconds since 1601-01-01 UTC
     def webkit(dt):
         return int((dt - utc(1601, 1, 1)).total_seconds() * 1_000_000)
@@ -74,6 +76,8 @@ def chrome_history(con):
     ]
     con.executemany("INSERT INTO urls (url, title, visit_count, last_visit_time) VALUES (?,?,?,?)",
                     [(u, t, c, webkit(d)) for u, t, c, d in rows])
+    con.execute("INSERT INTO visits (url, visit_time, from_visit, transition, visit_duration)"
+                " SELECT id, last_visit_time, 0, 1, 30000000 FROM urls")
 
 
 def make_windows(root: Path) -> None:

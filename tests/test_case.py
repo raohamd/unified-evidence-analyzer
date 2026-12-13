@@ -73,7 +73,8 @@ def test_cli_end_to_end(tmp_path, samples, capsys):
     assert main(["new-case", case, "--name", "CLI", "--examiner", "Hamd"]) == 0
     assert main(["add-evidence", case, str(samples["dir"] / "android_backup.ab")]) == 0
     assert main(["parse", case, "--all"]) == 0
-    assert main(["timeline", case, "--search", "mmssms"]) == 0
+    assert main(["timeline", case, "--search", "mmssms",
+                 "--type", "file_system"]) == 0
     out = capsys.readouterr().out
     assert "/apps/com.android.providers.telephony" in out and "1 event(s) shown" in out
     csv_path = tmp_path / "t.csv"
