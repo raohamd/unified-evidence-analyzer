@@ -1,12 +1,17 @@
 <!DOCTYPE html>
 {#
   Digital forensic examination report (owner: Ali).
-  pdf=False: browser version (full CSS, search box). pdf=True: simple markup for Qt's PDF printer.
+  pdf=False: browser version (full CSS, chart, search). pdf=True: simple markup for Qt's PDF printer.
 #}
-{% set tagc = {"Anti-forensics": "#9b1c1c", "Removable media": "#8a4b00", "Data transfer": "#6b2f8f",
-               "Persistence": "#1e4f8c", "Authentication": "#2f5d3a", "Communication": "#4b5563",
-               "Suspicious file": "#7a5c00"} %}
 {% set platforms = stats.by_platform | map(attribute=0) | list %}
+{% set sections = [("summary", "Executive summary"), ("scope", "Case details, scope and methodology"),
+                   ("evidence", "Evidence items and integrity"), ("findings", "Key findings"),
+                   ("bookmarks", "Examiner bookmarks and notes"), ("activity", "Activity overview"),
+                   ("timeline", "Unified timeline of events"), ("custody", "Chain of custody"),
+                   ("declaration", "Examiner's declaration")] %}
+{% macro tags(found) %}{% for c in found | cats %}{% if pdf %}<font color="{{ tagc.get(c, '#333') }}"><b>[{{ c }}]</b></font> {% else %}<span class="tag" style="background:{{ tagc.get(c, '#333') }}">{{ c }}</span>{% endif %}{% endfor %}{% endmacro %}
+{% macro h(n) %}<h2 id="{{ sections[n - 1][0] }}"><span class="no">{{ n }}.</span>{{ sections[n - 1][1] }}</h2>{% endmacro %}
+{% set tbl %}{% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}{% endset %}
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -20,7 +25,7 @@
   .banner { background-color: #0f2a44; color: #ffffff; font-weight: bold; }
   .muted { color: #555; }
   .mono { font-family: "Courier New", monospace; font-size: 7.5pt; }
-  .flag { background-color: #fbeeee; }
+  .ok { color: #1a7f37; font-weight: bold; } .bad { color: #9b1c1c; font-weight: bold; }
 </style>
 {% else %}
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -29,6 +34,7 @@
   * { box-sizing: border-box; }
   html { background: #e7e9ec; }
   body { margin: 0; color: var(--ink); font: 13.5px/1.5 "Segoe UI", Calibri, Arial, sans-serif; }
+  a { color: var(--navy); }
   .page { max-width: 1120px; margin: 28px auto; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.15); }
   .banner { background: var(--navy); color: #fff; text-align: center; font-size: 11px;
             letter-spacing: .18em; font-weight: 700; padding: 6px 0; text-transform: uppercase; }
@@ -36,13 +42,18 @@
   .doc-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px;
               border-bottom: 3px double var(--navy); padding-bottom: 16px; }
   .org { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 27px; white-space: nowrap; font-weight: 700;
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 27px; white-space: nowrap;
        margin: 6px 0 2px; color: var(--navy); }
   .subtitle { font-family: Georgia, serif; font-style: italic; color: var(--muted); }
-  .meta { border-collapse: collapse; font-size: 12.5px; min-width: 300px; }
+  .meta { border-collapse: collapse; font-size: 12.5px; min-width: 300px; width: auto; }
   .meta td { padding: 3px 0 3px 14px; border: 0; }
   .meta td:first-child { color: var(--muted); text-align: right; }
   .meta td:last-child { font-weight: 600; font-family: Consolas, "Courier New", monospace; }
+  .toc { margin: 22px 0 0; padding: 14px 20px; background: #f7f8fa; border: 1px solid var(--line);
+         columns: 2; column-gap: 40px; }
+  .toc b { display: block; column-span: all; font-family: Georgia, serif; color: var(--navy); margin-bottom: 6px; }
+  .toc a { display: block; text-decoration: none; padding: 1px 0; }
+  .toc a:hover { text-decoration: underline; }
   h2 { font-family: Georgia, "Times New Roman", serif; font-size: 19px; color: var(--navy);
        margin: 34px 0 10px; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
   h2 .no { display: inline-block; min-width: 34px; color: var(--red); }
@@ -54,37 +65,51 @@
   th { background: var(--soft); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em;
        color: #2b3440; white-space: nowrap; }
   table.kv th { width: 200px; text-transform: none; letter-spacing: 0; font-size: 13px; }
-  .figures { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); margin: 14px 0; }
+  .figures { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--line); margin: 14px 0; }
   .figures div { padding: 12px 16px; border-right: 1px solid var(--line); }
   .figures div:last-child { border-right: 0; }
   .figures b { display: block; font-family: Georgia, serif; font-size: 24px; color: var(--navy); }
   .figures span { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-  .tag { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; color: #fff;
-         padding: 1px 7px; border-radius: 3px; margin: 1px 3px 1px 0; white-space: nowrap; }
+  .tag { display: inline-block; font-size: 10.5px; font-weight: 700; color: #fff; padding: 1px 7px;
+         border-radius: 3px; margin: 1px 3px 1px 0; white-space: nowrap; }
+  .tid { font-family: Consolas, monospace; font-size: 11.5px; white-space: nowrap; }
+  .ok { color: #1a7f37; font-weight: 700; white-space: nowrap; }
+  .bad { color: var(--red); font-weight: 700; white-space: nowrap; }
   .note { border-left: 4px solid var(--navy); background: #f5f7f9; padding: 10px 14px; margin: 10px 0; }
   .note.warn { border-left-color: #b7791f; background: #fdf8ec; }
+  .bm-note { border-left: 3px solid #b7791f; background: #fdf8ec; padding: 4px 10px; margin-top: 4px; }
   tr.flag td { background: #fcf3f3; }
   tr.flag td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+  tr.bm td { background: #fdf6e3; }
+  tr.bm td:first-child { box-shadow: inset 3px 0 0 #b7791f; }
   td.time { white-space: nowrap; font-family: Consolas, monospace; font-size: 12px; }
   .ptype { font-size: 11.5px; color: var(--muted); }
+  .legend { display: flex; gap: 18px; font-size: 12px; color: var(--muted); margin: 4px 0 0 30px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; margin-right: 5px; vertical-align: -1px; }
   .search { display: flex; gap: 12px; align-items: center; margin: 0 0 10px; }
   .search input { width: 380px; padding: 6px 10px; border: 1px solid var(--line); font: inherit; }
+  dl.gloss { display: grid; grid-template-columns: 240px 1fr; margin: 0; border-top: 1px solid var(--line); }
+  dl.gloss dt, dl.gloss dd { margin: 0; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  dl.gloss dt { font-weight: 600; background: #f7f8fa; }
   .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 26px; }
   .sign .line { border-bottom: 1px solid var(--ink); height: 38px; }
   .sign small { color: var(--muted); }
   footer { border-top: 1px solid var(--line); margin-top: 36px; padding-top: 10px; font-size: 11.5px;
            color: var(--muted); display: flex; justify-content: space-between; gap: 20px; }
-  @page { size: A4 landscape; margin: 14mm; }
+  @page { size: A4 landscape; margin: 14mm;
+          @bottom-left { content: "{{ d.report_id }} · Confidential"; font-size: 9px; color: #5b6470; }
+          @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9px; color: #5b6470; } }
   @media print {
     html { background: #fff; } .page { box-shadow: none; margin: 0; max-width: none; }
-    .inner { padding: 10px 0; } .search { display: none; }
+    .inner { padding: 10px 0; } .search, .toc { display: none; }
     h2 { break-after: avoid; } tr { break-inside: avoid; }
-    .tag, .banner, th, tr.flag td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .tag, .banner, th, tr.flag td, tr.bm td, svg rect { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
 </style>
 {% endif %}
 </head>
 <body>
+{# ================================================================ header #}
 {% if pdf %}
 <table width="100%" cellpadding="4"><tr><td class="banner" align="center">CONFIDENTIAL – FOR AUTHORISED INVESTIGATIVE USE ONLY</td></tr></table>
 <p class="muted">{{ case.organisation or "Digital Forensics Unit" }}</p>
@@ -92,6 +117,7 @@
 <p><b>{{ case.case_name or "Untitled case" }}</b><br>
 Report No. {{ d.report_id }} &nbsp;|&nbsp; Case No. {{ case.case_number or "-" }} &nbsp;|&nbsp;
 Examiner: {{ case.examiner or "-" }} &nbsp;|&nbsp; Issued {{ d.generated_at | ts }}</p>
+<p><b>Contents:</b> {% for id, title in sections %}{{ loop.index }}. {{ title }} · {% endfor %}A. MITRE ATT&amp;CK techniques · B. Glossary</p>
 {% else %}
 <div class="page">
 <div class="banner">Confidential – for authorised investigative use only</div>
@@ -109,6 +135,10 @@ Examiner: {{ case.examiner or "-" }} &nbsp;|&nbsp; Issued {{ d.generated_at | ts
     <tr><td>Date issued</td><td>{{ d.generated_at | ts }}</td></tr>
   </table>
 </div>
+<nav class="toc"><b>Contents</b>
+  {% for id, title in sections %}<a href="#{{ id }}">{{ loop.index }}. {{ title }}</a>{% endfor %}
+  <a href="#appendix-a">A. MITRE ATT&amp;CK techniques observed</a><a href="#appendix-b">B. Glossary</a>
+</nav>
 {% endif %}
 
 {% if d.filters %}
@@ -116,26 +146,30 @@ Examiner: {{ case.examiner or "-" }} &nbsp;|&nbsp; Issued {{ d.generated_at | ts
 included because filters were applied: {{ d.filters | join("; ") }}.</p>
 {% endif %}
 
-{# ---------------------------------------------------------------- 1 #}
-<h2><span class="no">1.</span>Executive summary</h2>
+{# ================================================================ 1 #}
+{{ h(1) }}
 <p>This report sets out the results of the examination of <b>{{ d.evidence | length }}</b> evidence item(s)
 in case <b>{{ case.case_number or "-" }}</b>. Analysis recovered <b>{{ d.artifacts | length }}</b> artifacts from
 {{ platforms | join(", ") or "no sources" }}, dated between <b>{{ stats.first | ts or "-" }}</b> and
 <b>{{ stats.last | ts or "-" }}</b>. Account(s) observed: {{ stats.users | join(", ") or "none" }}.</p>
 <p><b>{{ notable | length }}</b> artifact(s) were flagged for examiner attention
-{%- if by_category %} ({% for c, n in by_category %}{{ c | lower }}: {{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %}.
-These are listed in section 4 and highlighted in the timeline.</p>
+{%- if by_category %} ({% for c, n in by_category %}{{ c | lower }}: {{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %},
+mapping to <b>{{ attack | length }}</b> MITRE ATT&amp;CK technique(s). The examiner bookmarked
+<b>{{ bookmarked | length }}</b> item(s) with notes.
+{% if busiest %}The busiest period began {{ busiest.start | ts }} ({{ busiest.total }} events in {{ bucket_label }}).{% endif %}</p>
 {% if not pdf %}
 <div class="figures">
   <div><b>{{ d.evidence | length }}</b><span>Evidence items</span></div>
   <div><b>{{ d.artifacts | length }}</b><span>Artifacts</span></div>
   <div><b>{{ notable | length }}</b><span>Flagged findings</span></div>
-  <div><b>{{ platforms | length }}</b><span>Source platforms</span></div>
+  <div><b>{{ attack | length }}</b><span>ATT&amp;CK techniques</span></div>
+  <div><b>{{ bookmarked | length }}</b><span>Bookmarks</span></div>
 </div>
 {% endif %}
-{# ---------------------------------------------------------------- 2 #}
-<h2><span class="no">2.</span>Case details, scope and methodology</h2>
-<table class="kv" {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
+
+{# ================================================================ 2 #}
+{{ h(2) }}
+<table class="kv" {{ tbl }}>
   <tr><th>Case number</th><td>{{ case.case_number or "-" }}</td></tr>
   <tr><th>Case title</th><td>{{ case.case_name or "-" }}</td></tr>
   <tr><th>Examiner</th><td>{{ case.examiner or "-" }}</td></tr>
@@ -146,38 +180,71 @@ These are listed in section 4 and highlighted in the timeline.</p>
 <p>Each evidence item was registered and hashed (MD5, SHA-1, SHA-256) on intake and processed read-only;
 original media were not modified. Artifacts were extracted by platform-specific parsers and merged into a single
 timeline. <b>All timestamps are normalised to UTC.</b> The column "timestamp meaning" records what each time
-represents in its source (e.g. last run, first connected). Flagged findings are produced by keyword rules and
-are leads for review, not conclusions.</p>
+represents in its source (e.g. last run, first connected). Flagged findings come from keyword rules mapped to
+MITRE ATT&amp;CK; they are leads for review, not conclusions.</p>
 
-{# ---------------------------------------------------------------- 3 #}
-<h2><span class="no">3.</span>Evidence items (exhibits)</h2>
+{# ================================================================ 3 #}
+{{ h(3) }}
 {% if d.evidence %}
-<table {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
-  <tr><th>Exhibit</th><th>Source</th><th>Type</th><th>Registered (UTC)</th><th>Acquisition hashes</th></tr>
+<table {{ tbl }}>
+  <tr><th>Exhibit</th><th>Source</th><th>Type</th><th>Registered (UTC)</th><th>Acquisition hashes</th><th>Integrity</th></tr>
   {% for e in d.evidence %}
   <tr><td><b>{{ e.evidence_id }}</b></td><td class="mono">{{ e.path }}</td><td>{{ e.kind }}</td>
       <td>{{ e.added_at | ts }}</td>
-      <td class="mono">MD5&nbsp;&nbsp;&nbsp;&nbsp;{{ e.md5 or "-" }}<br>SHA-1&nbsp;&nbsp;{{ e.sha1 or "-" }}<br>SHA-256 {{ e.sha256 or "-" }}</td></tr>
+      <td class="mono">MD5&nbsp;&nbsp;&nbsp;&nbsp;{{ e.md5 or "-" }}<br>SHA-1&nbsp;&nbsp;{{ e.sha1 or "-" }}<br>SHA-256 {{ e.sha256 or "-" }}</td>
+      <td>{% if e.verify == "verified" %}<span class="ok">✔ Verified</span><br><span class="muted">SHA-256 re-computed and matches</span>
+          {% elif e.verify == "mismatch" %}<span class="bad">✘ MISMATCH</span><br><span class="mono">now {{ e.verify_hash }}</span>
+          {% elif e.verify == "missing" %}<span class="muted">Not re-verified: file not available on this workstation</span>
+          {% else %}<span class="muted">Not re-verified</span>{% endif %}</td></tr>
   {% endfor %}
 </table>
+{% if d.hashes_verified %}<p class="muted">Integrity checked at {{ d.generated_at | ts }} by re-computing the SHA-256 of each available evidence file.</p>{% endif %}
 {% else %}<p class="muted">No evidence items recorded.</p>{% endif %}
 
-{# ---------------------------------------------------------------- 4 #}
-<h2><span class="no">4.</span>Key findings</h2>
+{# ================================================================ 4 #}
+{{ h(4) }}
 {% if notable %}
-<table {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
-  <tr><th>Time (UTC)</th><th>Category</th><th>Finding</th><th>Exhibit</th><th>User</th></tr>
-  {% for a, cats in notable %}
+<table {{ tbl }}>
+  <tr><th>Time (UTC)</th><th>Category</th><th>ATT&amp;CK</th><th>Finding</th><th>Exhibit</th><th>User</th></tr>
+  {% for a, found in notable %}
   <tr><td class="time">{{ a.timestamp | ts }}</td>
-      <td>{% for c in cats %}{% if pdf %}<font color="{{ tagc.get(c, '#333') }}"><b>{{ c }}</b></font><br>{% else %}<span class="tag" style="background:{{ tagc.get(c, '#333') }}">{{ c }}</span>{% endif %}{% endfor %}</td>
+      <td>{{ tags(found) }}</td>
+      <td>{% for f in found if f.technique %}{% if pdf %}<span class="mono">{{ f.technique }}</span>{% else %}<a class="tid" href="{{ f.attack_url }}" title="{{ f.technique_name }}">{{ f.technique }}</a>{% endif %}<br>{% endfor %}</td>
       <td>{{ a.description }}<br><span class="ptype">{{ a.source.value }} · {{ a.artifact_type.value }}{% if a.timestamp_desc %} · {{ a.timestamp_desc }}{% endif %}</span></td>
       <td><b>{{ a.evidence_id }}</b></td><td>{{ a.user or "-" }}</td></tr>
   {% endfor %}
 </table>
 {% else %}<p class="muted">No artifacts matched the flagging rules.</p>{% endif %}
 
-{# ---------------------------------------------------------------- 5 #}
-<h2><span class="no">5.</span>Unified timeline of events</h2>
+{# ================================================================ 5 #}
+{{ h(5) }}
+{% if bookmarked %}
+<table {{ tbl }}>
+  <tr><th>Time (UTC)</th><th>Artifact</th><th>Examiner note</th><th>Exhibit</th></tr>
+  {% for a, bm in bookmarked %}
+  <tr><td class="time">{{ a.timestamp | ts }}</td>
+      <td>{{ a.description }}<br><span class="ptype">{{ a.source.value }} · {{ a.artifact_type.value }}</span></td>
+      <td>{{ bm.note or "(no note)" }}{% if bm.examiner %}<br><span class="muted">– {{ bm.examiner }}</span>{% endif %}</td>
+      <td><b>{{ a.evidence_id }}</b></td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">No artifacts were bookmarked.</p>{% endif %}
+{# ================================================================ 6 #}
+{{ h(6) }}
+{% if pdf %}
+<p>Events per {{ bucket_label }} (only periods with activity are listed).</p>
+<table {{ tbl }}>
+  <tr><th>Period starting (UTC)</th><th>Events</th><th>Flagged</th></tr>
+  {% for b in buckets if b.total %}<tr><td>{{ b.start | ts }}</td><td>{{ b.total }}</td><td>{{ b.flagged }}</td></tr>{% endfor %}
+</table>
+{% elif buckets %}
+<p>Number of events per {{ bucket_label }}. Red shows flagged events. Hover over a bar for details.</p>
+{{ chart }}
+<div class="legend"><span><i style="background:#0f2a44"></i>Other events</span><span><i style="background:#9b1c1c"></i>Flagged events</span></div>
+{% else %}<p class="muted">No activity to show.</p>{% endif %}
+
+{# ================================================================ 7 #}
+{{ h(7) }}
 {% if not pdf %}
 <div class="search"><input id="q" type="search" placeholder="Search this timeline…" aria-label="Search timeline">
   <span id="count" class="muted">{{ d.artifacts | length }} entries</span></div>
@@ -185,13 +252,13 @@ are leads for review, not conclusions.</p>
 <table id="timeline" {% if pdf %}border="1" cellspacing="0" cellpadding="3" width="100%"{% endif %}>
   <tr><th>#</th><th>Time (UTC)</th><th>Source</th><th>Event</th><th>User</th><th>Exhibit / location</th></tr>
   {% for a in d.artifacts %}
-  {% set f = flags.get(a.artifact_id) %}
-  <tr{% if f %} class="flag"{% endif %}>
-    <td>{{ loop.index }}</td>
+  {% set f = flags.get(a.artifact_id) %}{% set bm = d.bookmarks.get(a.artifact_id) %}
+  <tr{% if bm %} class="bm"{% elif f %} class="flag"{% endif %}>
+    <td>{{ loop.index }}{% if bm %} ★{% endif %}</td>
     <td class="time">{{ a.timestamp | ts }}{% if a.timestamp_desc %}<br><span class="ptype">{{ a.timestamp_desc }}</span>{% endif %}</td>
     <td><b>{{ a.source.value }}</b><br><span class="ptype">{{ a.artifact_type.value }}</span></td>
-    <td>{% if f %}{% for c in f %}{% if pdf %}<font color="{{ tagc.get(c, '#333') }}"><b>[{{ c }}]</b></font> {% else %}<span class="tag" style="background:{{ tagc.get(c, '#333') }}">{{ c }}</span>{% endif %}{% endfor %}<br>{% endif %}
-        {{ a.description }}{% if a.extra %}<br><span class="muted mono">{{ a.extra | extra }}</span>{% endif %}</td>
+    <td>{% if f %}{{ tags(f) }}<br>{% endif %}{{ a.description }}{% if a.extra %}<br><span class="muted mono">{{ a.extra | extra }}</span>{% endif %}
+        {% if bm and bm.note %}{% if pdf %}<br><i>Note: {{ bm.note }}</i>{% else %}<div class="bm-note">★ {{ bm.note }}</div>{% endif %}{% endif %}</td>
     <td>{{ a.user or "" }}</td>
     <td><b>{{ a.evidence_id }}</b>{% if a.source_path %}<br><span class="mono">{{ a.source_path }}</span>{% endif %}</td>
   </tr>
@@ -200,10 +267,10 @@ are leads for review, not conclusions.</p>
   {% endfor %}
 </table>
 
-{# ---------------------------------------------------------------- 6 #}
-<h2><span class="no">6.</span>Chain of custody</h2>
+{# ================================================================ 8 #}
+{{ h(8) }}
 {% if d.custody %}
-<table {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
+<table {{ tbl }}>
   <tr><th>Date / time (UTC)</th><th>Action</th><th>Exhibit</th><th>By</th><th>Remarks</th></tr>
   {% for c in d.custody %}
   <tr><td class="time">{{ c.at | ts }}</td><td>{{ c.action }}</td><td>{{ c.evidence_id or "-" }}</td>
@@ -212,8 +279,8 @@ are leads for review, not conclusions.</p>
 </table>
 {% else %}<p class="muted">No custody entries recorded.</p>{% endif %}
 
-{# ---------------------------------------------------------------- 7 #}
-<h2><span class="no">7.</span>Examiner's declaration</h2>
+{# ================================================================ 9 #}
+{{ h(9) }}
 <p>I declare that the examination described in this report was carried out by me or under my supervision, that
 the evidence was handled in line with the chain of custody above, and that the findings are a true and accurate
 record of the data recovered, to the best of my knowledge.</p>
@@ -222,14 +289,34 @@ record of the data recovered, to the best of my knowledge.</p>
   <td>Examiner: <b>{{ case.examiner or "________________" }}</b><br><br>Signature: ______________________<br><br>Date: ____________</td>
   <td>Reviewed by: ______________________<br><br>Signature: ______________________<br><br>Date: ____________</td>
 </tr></table>
-<p class="muted">Report {{ d.report_id }} · generated {{ d.generated_at | ts }} by Unified Evidence Analyzer {{ d.tool_version }}.
-The SHA-256 of this file is recorded in the chain-of-custody log at export.</p>
-<table width="100%" cellpadding="4"><tr><td class="banner" align="center">CONFIDENTIAL – FOR AUTHORISED INVESTIGATIVE USE ONLY</td></tr></table>
 {% else %}
 <div class="sign">
   <div><div class="line"></div><small>Examiner – {{ case.examiner or "name" }} · signature and date</small></div>
   <div><div class="line"></div><small>Reviewed by – name, signature and date</small></div>
 </div>
+{% endif %}
+
+{# ================================================================ appendices #}
+<h2 id="appendix-a"><span class="no">A.</span>MITRE ATT&amp;CK techniques observed</h2>
+{% if attack %}
+<table {{ tbl }}>
+  <tr><th>Technique</th><th>Name</th><th>Category</th><th>Artifacts</th></tr>
+  {% for f, n in attack %}
+  <tr><td>{% if pdf %}<span class="mono">{{ f.technique }}</span>{% else %}<a class="tid" href="{{ f.attack_url }}">{{ f.technique }}</a>{% endif %}</td>
+      <td>{{ f.technique_name }}</td><td>{{ f.category }}</td><td>{{ n }}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">Technique details: attack.mitre.org. A mapping shows an artifact is consistent with a technique; it does not prove intent.</p>
+{% else %}<p class="muted">No techniques mapped.</p>{% endif %}
+
+<h2 id="appendix-b"><span class="no">B.</span>Glossary</h2>
+{% if pdf %}
+<table {{ tbl }}>{% for term, text in glossary %}<tr><td width="25%"><b>{{ term }}</b></td><td>{{ text }}</td></tr>{% endfor %}</table>
+<p class="muted">Report {{ d.report_id }} · generated {{ d.generated_at | ts }} by Unified Evidence Analyzer {{ d.tool_version }}.
+The SHA-256 of this file is recorded in the chain-of-custody log at export.</p>
+<table width="100%" cellpadding="4"><tr><td class="banner" align="center">CONFIDENTIAL – FOR AUTHORISED INVESTIGATIVE USE ONLY</td></tr></table>
+{% else %}
+<dl class="gloss">{% for term, text in glossary %}<dt>{{ term }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
 <footer>
   <span>Report {{ d.report_id }} · generated {{ d.generated_at | ts }} by Unified Evidence Analyzer {{ d.tool_version }}</span>
   <span>The SHA-256 of this file is recorded in the chain-of-custody log at export.</span>
