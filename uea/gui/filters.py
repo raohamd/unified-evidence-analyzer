@@ -1,0 +1,110 @@
+"""Timeline filtering, independent of Qt so it can be unit-tested and reused by reports.
+
+The GUI builds a ``TimelineFilter`` from the filter panel and the table proxy calls
+``matches()`` for every row. The same object describes the filter in the report.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
+
+
+def search_text(a: Artifact) -> str:
+    """Everything the search box looks through, lower-cased."""
+    parts = [
+        a.description, a.source.value, a.artifact_type.value, a.evidence_id,
+        a.source_path or "", a.user or "", a.parser or "", a.timestamp_desc or "",
+        a.timestamp.isoformat(), json.dumps(a.extra, default=str, ensure_ascii=False),
+    ]
+    return "\n".join(parts).lower()
+
+
+@dataclass
+class TimelineFilter:
+    """Which artifacts to show.
+
+    platforms / types: ``None`` means "no restriction"; an empty set matches nothing.
+    start / end: inclusive bounds, timezone-aware (naive values are treated as UTC).
+    text: space-separated terms, all must appear (case-insensitive). Wrap a phrase in
+          double quotes to search for it as one term, e.g. ``"logon failure" admin``.
+    """
+
+    platforms: set[SourcePlatform] | None = None
+    types: set[ArtifactType] | None = None
+    start: datetime | None = None
+    end: datetime | None = None
+    text: str = ""
+    _terms: list[str] = field(default_factory=list, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self.start = _utc(self.start)
+        self.end = _utc(self.end)
+        self._terms = split_terms(self.text)
+
+    @property
+    def is_empty(self) -> bool:
+        return (self.platforms is None and self.types is None and self.start is None
+                and self.end is None and not self._terms)
+
+    def matches(self, a: Artifact, hay: str | None = None) -> bool:
+        """``hay`` is an optional pre-computed ``search_text(a)`` (the GUI caches it)."""
+        if self.platforms is not None and a.source not in self.platforms:
+            return False
+        if self.types is not None and a.artifact_type not in self.types:
+            return False
+        if self.start is not None and a.timestamp < self.start:
+            return False
+        if self.end is not None and a.timestamp > self.end:
+            return False
+        if self._terms:
+            hay = hay if hay is not None else search_text(a)
+            return all(t in hay for t in self._terms)
+        return True
+
+    def apply(self, artifacts: Iterable[Artifact]) -> list[Artifact]:
+        return [a for a in artifacts if self.matches(a)]
+
+    def describe(self) -> list[str]:
+        """Human-readable lines for the report ("Filters applied")."""
+        lines = []
+        if self.platforms is not None:
+            lines.append("Platforms: " + ", ".join(sorted(p.value for p in self.platforms)))
+        if self.types is not None:
+            lines.append("Artifact types: " + ", ".join(sorted(t.value for t in self.types)))
+        if self.start is not None:
+            lines.append("From: " + self.start.strftime("%Y-%m-%d %H:%M:%S UTC"))
+        if self.end is not None:
+            lines.append("To: " + self.end.strftime("%Y-%m-%d %H:%M:%S UTC"))
+        if self._terms:
+            lines.append("Search: " + self.text.strip())
+        return lines
+
+
+def split_terms(text: str) -> list[str]:
+    terms, buf, quoted = [], [], False
+    for ch in text.lower():
+        if ch == '"':
+            quoted = not quoted
+            continue
+        if ch.isspace() and not quoted:
+            if buf:
+                terms.append("".join(buf))
+                buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        terms.append("".join(buf))
+    return [t for t in (t.strip() for t in terms) if t]
+
+
+def _utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
