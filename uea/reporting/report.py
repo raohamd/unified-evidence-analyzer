@@ -40,6 +40,27 @@ class CaseInfo:
     notes: str = ""
 
 
+# Simple keyword rules that flag artifacts an investigator should look at first.
+# (category, words to look for in the description / type / extra fields)
+NOTABLE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("Anti-forensics", ("log cleared", "(1102)", "history -c", "sdelete", "vacuum",
+                        "file deleted", "rm /")),
+    ("Removable media", ("usb device", "removable")),
+    ("Data transfer", ("scp ", "scp-received", "upload", "tar czf", "robocopy", "downloaded", "sent the files")),
+    ("Persistence", ("service installed", "(7045)", "login item")),
+    ("Authentication", ("logon failure", "(4625)", "accepted password", "sudo:")),
+    ("Communication", ("sms ", "call to", "call from")),
+    ("Suspicious file", ("high entropy",)),
+]
+
+
+def classify(a: Artifact) -> list[str]:
+    """Return the notable categories this artifact falls into (empty if none)."""
+    text = " ".join([a.description, a.artifact_type.value,
+                     json.dumps(a.extra, default=str)]).lower()
+    return [cat for cat, words in NOTABLE_RULES if any(w in text for w in words)]
+
+
 @dataclass
 class ReportData:
     case: CaseInfo
@@ -54,6 +75,20 @@ class ReportData:
     def __post_init__(self) -> None:
         if self.total_artifacts is None:
             self.total_artifacts = len(self.artifacts)
+
+    @property
+    def report_id(self) -> str:
+        return f"UEA-RPT-{self.generated_at:%Y%m%d-%H%M%S}"
+
+    @property
+    def flags(self) -> dict[str, list[str]]:
+        """artifact_id -> notable categories, for every flagged artifact."""
+        out = {}
+        for a in self.artifacts:
+            cats = classify(a)
+            if cats:
+                out[a.artifact_id] = cats
+        return out
 
     @property
     def stats(self) -> dict[str, Any]:
@@ -114,9 +149,12 @@ def render_html(data: ReportData, pdf: bool = False) -> str:
                       trim_blocks=True, lstrip_blocks=True)
     env.filters["ts"] = _fmt_ts
     env.filters["extra"] = _fmt_extra
+    flags = data.flags
+    notable = [(a, flags[a.artifact_id]) for a in data.artifacts if a.artifact_id in flags]
+    by_category = Counter(c for cats in flags.values() for c in cats).most_common()
     return env.get_template(TEMPLATE_NAME).render(
-        d=data, case=data.case, stats=data.stats, pdf=pdf,
-        host=platform.node(),
+        d=data, case=data.case, stats=data.stats, pdf=pdf, flags=flags,
+        notable=notable, by_category=by_category, host=platform.node(),
     )
 
 

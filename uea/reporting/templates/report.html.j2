@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+{#
+  Digital forensic examination report (owner: Ali).
+  pdf=False: browser version (full CSS, search box). pdf=True: simple markup for Qt's PDF printer.
+#}
+{% set tagc = {"Anti-forensics": "#9b1c1c", "Removable media": "#8a4b00", "Data transfer": "#6b2f8f",
+               "Persistence": "#1e4f8c", "Authentication": "#2f5d3a", "Communication": "#4b5563",
+               "Suspicious file": "#7a5c00"} %}
+{% set platforms = stats.by_platform | map(attribute=0) | list %}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ d.report_id }} – {{ case.case_name or "Forensic report" }}</title>
+{% if pdf %}
+<style>
+  body { font-family: "Times New Roman", serif; font-size: 9pt; color: #111; }
+  h1 { font-size: 17pt; margin: 0; }
+  h2 { font-size: 11.5pt; margin-top: 16px; margin-bottom: 4px; color: #0f2a44; }
+  th { background-color: #e9edf2; text-align: left; font-weight: bold; }
+  .banner { background-color: #0f2a44; color: #ffffff; font-weight: bold; }
+  .muted { color: #555; }
+  .mono { font-family: "Courier New", monospace; font-size: 7.5pt; }
+  .flag { background-color: #fbeeee; }
+</style>
+{% else %}
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#16191d; --muted:#5b6470; --line:#c9d0d8; --soft:#eef1f4; --navy:#0f2a44; --red:#9b1c1c; }
+  * { box-sizing: border-box; }
+  html { background: #e7e9ec; }
+  body { margin: 0; color: var(--ink); font: 13.5px/1.5 "Segoe UI", Calibri, Arial, sans-serif; }
+  .page { max-width: 1120px; margin: 28px auto; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.15); }
+  .banner { background: var(--navy); color: #fff; text-align: center; font-size: 11px;
+            letter-spacing: .18em; font-weight: 700; padding: 6px 0; text-transform: uppercase; }
+  .inner { padding: 34px 48px 40px; }
+  .doc-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px;
+              border-bottom: 3px double var(--navy); padding-bottom: 16px; }
+  .org { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 27px; white-space: nowrap; font-weight: 700;
+       margin: 6px 0 2px; color: var(--navy); }
+  .subtitle { font-family: Georgia, serif; font-style: italic; color: var(--muted); }
+  .meta { border-collapse: collapse; font-size: 12.5px; min-width: 300px; }
+  .meta td { padding: 3px 0 3px 14px; border: 0; }
+  .meta td:first-child { color: var(--muted); text-align: right; }
+  .meta td:last-child { font-weight: 600; font-family: Consolas, "Courier New", monospace; }
+  h2 { font-family: Georgia, "Times New Roman", serif; font-size: 19px; color: var(--navy);
+       margin: 34px 0 10px; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
+  h2 .no { display: inline-block; min-width: 34px; color: var(--red); }
+  p { margin: 6px 0 10px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: Consolas, "Courier New", monospace; font-size: 11.5px; word-break: break-all; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; vertical-align: top; text-align: left; }
+  th { background: var(--soft); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em;
+       color: #2b3440; white-space: nowrap; }
+  table.kv th { width: 200px; text-transform: none; letter-spacing: 0; font-size: 13px; }
+  .figures { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); margin: 14px 0; }
+  .figures div { padding: 12px 16px; border-right: 1px solid var(--line); }
+  .figures div:last-child { border-right: 0; }
+  .figures b { display: block; font-family: Georgia, serif; font-size: 24px; color: var(--navy); }
+  .figures span { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .tag { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; color: #fff;
+         padding: 1px 7px; border-radius: 3px; margin: 1px 3px 1px 0; white-space: nowrap; }
+  .note { border-left: 4px solid var(--navy); background: #f5f7f9; padding: 10px 14px; margin: 10px 0; }
+  .note.warn { border-left-color: #b7791f; background: #fdf8ec; }
+  tr.flag td { background: #fcf3f3; }
+  tr.flag td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+  td.time { white-space: nowrap; font-family: Consolas, monospace; font-size: 12px; }
+  .ptype { font-size: 11.5px; color: var(--muted); }
+  .search { display: flex; gap: 12px; align-items: center; margin: 0 0 10px; }
+  .search input { width: 380px; padding: 6px 10px; border: 1px solid var(--line); font: inherit; }
+  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 26px; }
+  .sign .line { border-bottom: 1px solid var(--ink); height: 38px; }
+  .sign small { color: var(--muted); }
+  footer { border-top: 1px solid var(--line); margin-top: 36px; padding-top: 10px; font-size: 11.5px;
+           color: var(--muted); display: flex; justify-content: space-between; gap: 20px; }
+  @page { size: A4 landscape; margin: 14mm; }
+  @media print {
+    html { background: #fff; } .page { box-shadow: none; margin: 0; max-width: none; }
+    .inner { padding: 10px 0; } .search { display: none; }
+    h2 { break-after: avoid; } tr { break-inside: avoid; }
+    .tag, .banner, th, tr.flag td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+{% endif %}
+</head>
+<body>
+{% if pdf %}
+<table width="100%" cellpadding="4"><tr><td class="banner" align="center">CONFIDENTIAL – FOR AUTHORISED INVESTIGATIVE USE ONLY</td></tr></table>
+<p class="muted">{{ case.organisation or "Digital Forensics Unit" }}</p>
+<h1>Digital Forensic Examination Report</h1>
+<p><b>{{ case.case_name or "Untitled case" }}</b><br>
+Report No. {{ d.report_id }} &nbsp;|&nbsp; Case No. {{ case.case_number or "-" }} &nbsp;|&nbsp;
+Examiner: {{ case.examiner or "-" }} &nbsp;|&nbsp; Issued {{ d.generated_at | ts }}</p>
+{% else %}
+<div class="page">
+<div class="banner">Confidential – for authorised investigative use only</div>
+<div class="inner">
+<div class="doc-head">
+  <div>
+    <div class="org">{{ case.organisation or "Digital Forensics Unit" }}</div>
+    <h1>Digital Forensic Examination Report</h1>
+    <div class="subtitle">{{ case.case_name or "Untitled case" }}</div>
+  </div>
+  <table class="meta">
+    <tr><td>Report No.</td><td>{{ d.report_id }}</td></tr>
+    <tr><td>Case No.</td><td>{{ case.case_number or "-" }}</td></tr>
+    <tr><td>Examiner</td><td>{{ case.examiner or "-" }}</td></tr>
+    <tr><td>Date issued</td><td>{{ d.generated_at | ts }}</td></tr>
+  </table>
+</div>
+{% endif %}
+
+{% if d.filters %}
+<p class="note warn"><b>Partial report.</b> {{ d.artifacts | length }} of {{ d.total_artifacts }} artifacts are
+included because filters were applied: {{ d.filters | join("; ") }}.</p>
+{% endif %}
+
+{# ---------------------------------------------------------------- 1 #}
+<h2><span class="no">1.</span>Executive summary</h2>
+<p>This report sets out the results of the examination of <b>{{ d.evidence | length }}</b> evidence item(s)
+in case <b>{{ case.case_number or "-" }}</b>. Analysis recovered <b>{{ d.artifacts | length }}</b> artifacts from
+{{ platforms | join(", ") or "no sources" }}, dated between <b>{{ stats.first | ts or "-" }}</b> and
+<b>{{ stats.last | ts or "-" }}</b>. Account(s) observed: {{ stats.users | join(", ") or "none" }}.</p>
+<p><b>{{ notable | length }}</b> artifact(s) were flagged for examiner attention
+{%- if by_category %} ({% for c, n in by_category %}{{ c | lower }}: {{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %}.
+These are listed in section 4 and highlighted in the timeline.</p>
+{% if not pdf %}
+<div class="figures">
+  <div><b>{{ d.evidence | length }}</b><span>Evidence items</span></div>
+  <div><b>{{ d.artifacts | length }}</b><span>Artifacts</span></div>
+  <div><b>{{ notable | length }}</b><span>Flagged findings</span></div>
+  <div><b>{{ platforms | length }}</b><span>Source platforms</span></div>
+</div>
+{% endif %}
+{# ---------------------------------------------------------------- 2 #}
+<h2><span class="no">2.</span>Case details, scope and methodology</h2>
+<table class="kv" {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
+  <tr><th>Case number</th><td>{{ case.case_number or "-" }}</td></tr>
+  <tr><th>Case title</th><td>{{ case.case_name or "-" }}</td></tr>
+  <tr><th>Examiner</th><td>{{ case.examiner or "-" }}</td></tr>
+  <tr><th>Organisation</th><td>{{ case.organisation or "-" }}</td></tr>
+  <tr><th>Case notes</th><td>{{ case.notes or "-" }}</td></tr>
+  <tr><th>Analysis tool</th><td>Unified Evidence Analyzer {{ d.tool_version }}, workstation {{ host }}</td></tr>
+</table>
+<p>Each evidence item was registered and hashed (MD5, SHA-1, SHA-256) on intake and processed read-only;
+original media were not modified. Artifacts were extracted by platform-specific parsers and merged into a single
+timeline. <b>All timestamps are normalised to UTC.</b> The column "timestamp meaning" records what each time
+represents in its source (e.g. last run, first connected). Flagged findings are produced by keyword rules and
+are leads for review, not conclusions.</p>
+
+{# ---------------------------------------------------------------- 3 #}
+<h2><span class="no">3.</span>Evidence items (exhibits)</h2>
+{% if d.evidence %}
+<table {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
+  <tr><th>Exhibit</th><th>Source</th><th>Type</th><th>Registered (UTC)</th><th>Acquisition hashes</th></tr>
+  {% for e in d.evidence %}
+  <tr><td><b>{{ e.evidence_id }}</b></td><td class="mono">{{ e.path }}</td><td>{{ e.kind }}</td>
+      <td>{{ e.added_at | ts }}</td>
+      <td class="mono">MD5&nbsp;&nbsp;&nbsp;&nbsp;{{ e.md5 or "-" }}<br>SHA-1&nbsp;&nbsp;{{ e.sha1 or "-" }}<br>SHA-256 {{ e.sha256 or "-" }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">No evidence items recorded.</p>{% endif %}
+
+{# ---------------------------------------------------------------- 4 #}
+<h2><span class="no">4.</span>Key findings</h2>
+{% if notable %}
+<table {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
+  <tr><th>Time (UTC)</th><th>Category</th><th>Finding</th><th>Exhibit</th><th>User</th></tr>
+  {% for a, cats in notable %}
+  <tr><td class="time">{{ a.timestamp | ts }}</td>
+      <td>{% for c in cats %}{% if pdf %}<font color="{{ tagc.get(c, '#333') }}"><b>{{ c }}</b></font><br>{% else %}<span class="tag" style="background:{{ tagc.get(c, '#333') }}">{{ c }}</span>{% endif %}{% endfor %}</td>
+      <td>{{ a.description }}<br><span class="ptype">{{ a.source.value }} · {{ a.artifact_type.value }}{% if a.timestamp_desc %} · {{ a.timestamp_desc }}{% endif %}</span></td>
+      <td><b>{{ a.evidence_id }}</b></td><td>{{ a.user or "-" }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">No artifacts matched the flagging rules.</p>{% endif %}
+
+{# ---------------------------------------------------------------- 5 #}
+<h2><span class="no">5.</span>Unified timeline of events</h2>
+{% if not pdf %}
+<div class="search"><input id="q" type="search" placeholder="Search this timeline…" aria-label="Search timeline">
+  <span id="count" class="muted">{{ d.artifacts | length }} entries</span></div>
+{% endif %}
+<table id="timeline" {% if pdf %}border="1" cellspacing="0" cellpadding="3" width="100%"{% endif %}>
+  <tr><th>#</th><th>Time (UTC)</th><th>Source</th><th>Event</th><th>User</th><th>Exhibit / location</th></tr>
+  {% for a in d.artifacts %}
+  {% set f = flags.get(a.artifact_id) %}
+  <tr{% if f %} class="flag"{% endif %}>
+    <td>{{ loop.index }}</td>
+    <td class="time">{{ a.timestamp | ts }}{% if a.timestamp_desc %}<br><span class="ptype">{{ a.timestamp_desc }}</span>{% endif %}</td>
+    <td><b>{{ a.source.value }}</b><br><span class="ptype">{{ a.artifact_type.value }}</span></td>
+    <td>{% if f %}{% for c in f %}{% if pdf %}<font color="{{ tagc.get(c, '#333') }}"><b>[{{ c }}]</b></font> {% else %}<span class="tag" style="background:{{ tagc.get(c, '#333') }}">{{ c }}</span>{% endif %}{% endfor %}<br>{% endif %}
+        {{ a.description }}{% if a.extra %}<br><span class="muted mono">{{ a.extra | extra }}</span>{% endif %}</td>
+    <td>{{ a.user or "" }}</td>
+    <td><b>{{ a.evidence_id }}</b>{% if a.source_path %}<br><span class="mono">{{ a.source_path }}</span>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">No artifacts.</td></tr>
+  {% endfor %}
+</table>
+
+{# ---------------------------------------------------------------- 6 #}
+<h2><span class="no">6.</span>Chain of custody</h2>
+{% if d.custody %}
+<table {% if pdf %}border="1" cellspacing="0" cellpadding="4" width="100%"{% endif %}>
+  <tr><th>Date / time (UTC)</th><th>Action</th><th>Exhibit</th><th>By</th><th>Remarks</th></tr>
+  {% for c in d.custody %}
+  <tr><td class="time">{{ c.at | ts }}</td><td>{{ c.action }}</td><td>{{ c.evidence_id or "-" }}</td>
+      <td>{{ c.examiner or "-" }}</td><td>{{ c.notes or "" }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">No custody entries recorded.</p>{% endif %}
+
+{# ---------------------------------------------------------------- 7 #}
+<h2><span class="no">7.</span>Examiner's declaration</h2>
+<p>I declare that the examination described in this report was carried out by me or under my supervision, that
+the evidence was handled in line with the chain of custody above, and that the findings are a true and accurate
+record of the data recovered, to the best of my knowledge.</p>
+{% if pdf %}
+<table width="100%" cellpadding="10"><tr>
+  <td>Examiner: <b>{{ case.examiner or "________________" }}</b><br><br>Signature: ______________________<br><br>Date: ____________</td>
+  <td>Reviewed by: ______________________<br><br>Signature: ______________________<br><br>Date: ____________</td>
+</tr></table>
+<p class="muted">Report {{ d.report_id }} · generated {{ d.generated_at | ts }} by Unified Evidence Analyzer {{ d.tool_version }}.
+The SHA-256 of this file is recorded in the chain-of-custody log at export.</p>
+<table width="100%" cellpadding="4"><tr><td class="banner" align="center">CONFIDENTIAL – FOR AUTHORISED INVESTIGATIVE USE ONLY</td></tr></table>
+{% else %}
+<div class="sign">
+  <div><div class="line"></div><small>Examiner – {{ case.examiner or "name" }} · signature and date</small></div>
+  <div><div class="line"></div><small>Reviewed by – name, signature and date</small></div>
+</div>
+<footer>
+  <span>Report {{ d.report_id }} · generated {{ d.generated_at | ts }} by Unified Evidence Analyzer {{ d.tool_version }}</span>
+  <span>The SHA-256 of this file is recorded in the chain-of-custody log at export.</span>
+</footer>
+</div>
+<div class="banner">Confidential – for authorised investigative use only</div>
+</div>
+<script>
+(function () {
+  var q = document.getElementById("q"), count = document.getElementById("count");
+  var rows = Array.prototype.slice.call(document.querySelectorAll("#timeline tr")).slice(1);
+  q.addEventListener("input", function () {
+    var terms = q.value.toLowerCase().split(/\s+/).filter(Boolean), shown = 0;
+    rows.forEach(function (r) {
+      var t = r.textContent.toLowerCase();
+      var ok = terms.every(function (w) { return t.indexOf(w) !== -1; });
+      r.style.display = ok ? "" : "none"; if (ok) shown++;
+    });
+    count.textContent = shown + " of " + rows.length + " entries";
+  });
+})();
+</script>
+{% endif %}
+</body>
+</html>
