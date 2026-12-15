@@ -64,7 +64,9 @@ _FRACTION = re.compile(r"(\.\d{1,6})\d*")
 
 
 def parse_time(value: str | None, tz_name: str | None = None) -> datetime | None:
-    """Parse the timestamp styles used by Plaso and EZ Tools. Returns UTC or None."""
+    """Parse the timestamp styles used by Plaso and EZ Tools. Returns UTC or None.
+
+    Raises ValueError when ``tz_name`` is given but is not a known IANA time zone."""
     if not value:
         return None
     s = value.strip()
@@ -89,11 +91,13 @@ def parse_time(value: str | None, tz_name: str | None = None) -> datetime | None
         return None
     if dt.tzinfo is None:
         if tz_name and tz_name.upper() not in {"UTC", "GMT", "Z"}:
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
             try:
-                from zoneinfo import ZoneInfo
-                dt = dt.replace(tzinfo=ZoneInfo(tz_name))
-            except Exception:
-                dt = dt.replace(tzinfo=timezone.utc)
+                dt = dt.replace(tzinfo=ZoneInfo(tz_name.strip()))
+            except (ZoneInfoNotFoundError, ValueError):
+                # Guessing UTC would put the event hours away from where it happened.
+                # Raise instead: the importer skips the row and lists it in result.errors.
+                raise ValueError(f"unknown time zone {tz_name!r}") from None
         else:
             dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
