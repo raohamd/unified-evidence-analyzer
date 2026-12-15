@@ -35,14 +35,20 @@ def write(root: Path, rel: str, data, when: datetime = FILE_TIME) -> Path:
 
 
 def karachi_zone(root: Path) -> bool:
-    """Copy a real TZif file to /etc/localtime when the system has one."""
-    for base in ("/usr/share/zoneinfo",):
-        src = Path(base) / "Asia" / "Karachi"
-        if src.exists():
-            (root / "etc").mkdir(parents=True, exist_ok=True)
-            shutil.copy(src, root / "etc" / "localtime")
-            return True
-    return False
+    """Copy a real TZif file to /etc/localtime (from the system or the tzdata package)."""
+    src = Path("/usr/share/zoneinfo/Asia/Karachi")
+    if not src.exists():
+        try:
+            from importlib.resources import files
+
+            src = Path(str(files("tzdata").joinpath("zoneinfo", "Asia", "Karachi")))
+        except (ImportError, ModuleNotFoundError):
+            return False
+    if not src.exists():
+        return False
+    (root / "etc").mkdir(parents=True, exist_ok=True)
+    shutil.copy(src, root / "etc" / "localtime")
+    return True
 
 
 AUTH = """\
@@ -89,7 +95,7 @@ def test_auth_log_events(tmp_path):
 
 def test_auth_log_uses_system_time_zone(tmp_path):
     if not karachi_zone(tmp_path):
-        pytest.skip("no zoneinfo database on this machine")
+        pytest.skip("no zoneinfo database or tzdata package on this machine")
     write(tmp_path, "var/log/secure", AUTH.splitlines()[0] + "\n")
     with open_evidence(tmp_path) as ev:
         (art,) = auth_log.parse(ev, "EV001")
