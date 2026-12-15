@@ -9,14 +9,19 @@ from pathlib import Path
 
 from uea.core.artifact import Artifact
 from uea.reporting.analysis import categories, classify
+from uea.reporting.integrity import write_sidecar
+from uea.reporting.intel import WorkHours, detect_anomalies
 
 FIELDS = ["timestamp_utc", "platform", "artifact_type", "description", "user",
           "timestamp_meaning", "evidence_id", "source_path", "source_hash", "parser",
-          "flags", "attack_techniques", "bookmarked", "bookmark_note", "artifact_id", "extra"]
+          "flags", "attack_techniques", "anomalies", "bookmarked", "bookmark_note",
+          "artifact_id", "extra"]
 
 
-def to_rows(artifacts: list[Artifact], bookmarks: dict | None = None) -> list[dict]:
+def to_rows(artifacts: list[Artifact], bookmarks: dict | None = None,
+            work_hours: WorkHours | None = None) -> list[dict]:
     bookmarks = bookmarks or {}
+    anomalies = detect_anomalies(artifacts, work_hours)
     rows = []
     for a in artifacts:
         found = classify(a)
@@ -34,6 +39,7 @@ def to_rows(artifacts: list[Artifact], bookmarks: dict | None = None) -> list[di
             "parser": a.parser or "",
             "flags": "; ".join(categories(found)),
             "attack_techniques": "; ".join(f.technique for f in found if f.technique),
+            "anomalies": "; ".join(anomalies.get(a.artifact_id, [])),
             "bookmarked": "yes" if bm else "",
             "bookmark_note": bm["note"] if bm else "",
             "artifact_id": a.artifact_id,
@@ -43,22 +49,26 @@ def to_rows(artifacts: list[Artifact], bookmarks: dict | None = None) -> list[di
 
 
 def write_csv(artifacts: list[Artifact], path: str | Path, bookmarks: dict | None = None) -> str:
-    """Write CSV (UTF-8 with BOM so Excel opens it correctly); returns SHA-256."""
+    """Write CSV (UTF-8 BOM so Excel opens it) and ``<file>.sha256``; returns SHA-256."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         w.writeheader()
         w.writerows(to_rows(artifacts, bookmarks))
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    write_sidecar(path, sha)
+    return sha
 
 
 def write_json(artifacts: list[Artifact], path: str | Path, bookmarks: dict | None = None) -> str:
-    """Write JSON (a list of objects); returns SHA-256."""
+    """Write JSON (a list of objects) and ``<file>.sha256``; returns SHA-256."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = to_rows(artifacts, bookmarks)
     for r in rows:
         r["extra"] = json.loads(r["extra"])
     path.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    write_sidecar(path, sha)
+    return sha

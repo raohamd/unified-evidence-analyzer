@@ -28,9 +28,20 @@ from uea import __version__
 from uea.core.artifact import Artifact
 from uea.core.hashing import hash_file
 from uea.reporting.analysis import (
-    CATEGORY_COLORS, GLOSSARY, Bucket, Finding, activity_buckets, categories, classify,
+    CATEGORY_COLORS,
+    GLOSSARY,
+    TACTIC_ORDER,
+    Bucket,
+    Finding,
+    activity_buckets,
+    categories,
+    classify,
+    kill_chain,
 )
+from uea.reporting.audit import AuditLog
 from uea.reporting.bookmarks import BookmarkStore
+from uea.reporting.integrity import data_fingerprint, qr_svg, write_sidecar
+from uea.reporting.intel import WorkHours, correlate, detect_anomalies, extract_iocs
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 TEMPLATE_NAME = "report.html.j2"
@@ -52,6 +63,8 @@ class ReportData:
     evidence: list[dict[str, Any]] = field(default_factory=list)
     custody: list[dict[str, Any]] = field(default_factory=list)
     bookmarks: dict[str, dict] = field(default_factory=dict)
+    audit: list[dict] = field(default_factory=list)
+    work_hours: WorkHours = field(default_factory=WorkHours)
     filters: list[str] = field(default_factory=list)
     total_artifacts: int | None = None  # before filtering; defaults to len(artifacts)
     hashes_verified: bool = False
@@ -65,6 +78,11 @@ class ReportData:
     @property
     def report_id(self) -> str:
         return f"UEA-RPT-{self.generated_at:%Y%m%d-%H%M%S}"
+
+    @property
+    def fingerprint(self) -> str:
+        """SHA-256 over the evidence hashes and all artifacts in this report."""
+        return data_fingerprint(self.artifacts, self.evidence)
 
     @property
     def flags(self) -> dict[str, list[Finding]]:
@@ -114,14 +132,17 @@ def verify_evidence(evidence: list[dict]) -> None:
 
 def build_report(case: CaseInfo, artifacts: list[Artifact], db=None,
                  filters: list[str] | None = None, total_artifacts: int | None = None,
-                 verify_hashes: bool = False, bookmarks: dict | None = None) -> ReportData:
+                 verify_hashes: bool = False, bookmarks: dict | None = None,
+                 work_hours: WorkHours | None = None) -> ReportData:
     evidence, custody = load_case_tables(db) if db is not None else ([], [])
     if bookmarks is None:
         bookmarks = BookmarkStore(db).all() if db is not None else {}
+    audit = AuditLog(db).entries() if db is not None else []
     if verify_hashes:
         verify_evidence(evidence)
     return ReportData(case=case, artifacts=list(artifacts), evidence=evidence,
-                      custody=custody, bookmarks=bookmarks, filters=list(filters or []),
+                      custody=custody, bookmarks=bookmarks, audit=audit,
+                      work_hours=work_hours or WorkHours(), filters=list(filters or []),
                       total_artifacts=total_artifacts, hashes_verified=verify_hashes)
 
 
@@ -208,11 +229,31 @@ def render_html(data: ReportData, pdf: bool = False) -> str:
     buckets, bucket_label = activity_buckets(data.artifacts, flags.keys())
     busiest = max(buckets, key=lambda b: b.total) if buckets else None
 
+    by_id = {a.artifact_id: a for a in data.artifacts}
+    chain = kill_chain(data.artifacts, flags)
+    observed: dict[str, dict[str, tuple[str, int]]] = {t: {} for t in TACTIC_ORDER}
+    for f, n in attack:
+        if f.tactic in observed:
+            observed[f.tactic][f.technique] = (f.technique_name, n)
+    iocs = extract_iocs(data.artifacts)
+    linked = [(i, [by_id[x] for x in i.artifact_ids]) for i in correlate(data.artifacts, iocs)
+              if i.kind != "account"]
+    accounts_linked = [i for i in correlate(data.artifacts, iocs) if i.kind == "account"]
+    anomalies = detect_anomalies(data.artifacts, data.work_hours)
+    anomaly_rows = [(by_id[k], v) for k, v in anomalies.items()]
+    anomaly_rows.sort(key=lambda r: r[0].timestamp)
+    fingerprint = data.fingerprint
+    qr = "" if pdf else qr_svg(f"UEA report {data.report_id}\nCase {data.case.case_number}\n"
+                              f"Data SHA-256 {fingerprint}")
+
     return env.get_template(TEMPLATE_NAME).render(
         d=data, case=data.case, stats=data.stats, pdf=pdf, flags=flags, notable=notable,
         by_category=by_category, attack=attack, bookmarked=bookmarked,
         chart=Markup(activity_svg(buckets)), buckets=buckets, bucket_label=bucket_label,
         busiest=busiest, glossary=GLOSSARY, tagc=CATEGORY_COLORS, host=platform.node(),
+        chain=chain, tactics=TACTIC_ORDER, observed=observed, iocs=iocs, linked=linked,
+        accounts_linked=accounts_linked, anomalies=anomalies, anomaly_rows=anomaly_rows,
+        fingerprint=fingerprint, qr=Markup(qr),
     )
 
 
@@ -221,11 +262,13 @@ def _sha256(path: Path) -> str:
 
 
 def write_html(data: ReportData, path: str | Path) -> str:
-    """Write the HTML report; returns its SHA-256 (log it in the custody log)."""
+    """Write the HTML report and ``<file>.sha256``; returns the SHA-256."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_html(data), encoding="utf-8")
-    return _sha256(path)
+    sha = _sha256(path)
+    write_sidecar(path, sha)
+    return sha
 
 
 # --------------------------------------------------------------------------- PDF
@@ -247,7 +290,7 @@ def _ensure_qt_app():
 
 
 def write_pdf(data: ReportData, path: str | Path) -> str:
-    """Print the report to PDF (A4 landscape) with Qt; returns the file's SHA-256.
+    """Print the report to PDF (A4 landscape) and ``<file>.sha256``; returns the SHA-256.
 
     Qt adds a page number at the bottom of every page.
     """
@@ -272,4 +315,6 @@ def write_pdf(data: ReportData, path: str | Path) -> str:
     doc.setHtml(render_html(data, pdf=True))
     doc.print_(writer)
     del writer  # flush and close the file
-    return _sha256(path)
+    sha = _sha256(path)
+    write_sidecar(path, sha)
+    return sha
