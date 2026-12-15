@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
+from uea.reporting.analysis import classify
 
 
 def search_text(a: Artifact) -> str:
@@ -32,6 +33,10 @@ class TimelineFilter:
     start / end: inclusive bounds, timezone-aware (naive values are treated as UTC).
     text: space-separated terms, all must appear (case-insensitive). Wrap a phrase in
           double quotes to search for it as one term, e.g. ``"logon failure" admin``.
+    evidence_ids: only these evidence items (``None`` = all).
+    flagged_only: only artifacts matched by the analysis rules (see analysis.classify).
+    anomalies_only: only artifacts with an anomaly (see intel.detect_anomalies).
+    bookmarked_only: only artifacts the examiner bookmarked.
     """
 
     platforms: set[SourcePlatform] | None = None
@@ -39,6 +44,10 @@ class TimelineFilter:
     start: datetime | None = None
     end: datetime | None = None
     text: str = ""
+    evidence_ids: set[str] | None = None
+    flagged_only: bool = False
+    anomalies_only: bool = False
+    bookmarked_only: bool = False
     _terms: list[str] = field(default_factory=list, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -49,10 +58,24 @@ class TimelineFilter:
     @property
     def is_empty(self) -> bool:
         return (self.platforms is None and self.types is None and self.start is None
-                and self.end is None and not self._terms)
+                and self.end is None and not self._terms and not self.flagged_only
+                and not self.bookmarked_only and not self.anomalies_only
+                and self.evidence_ids is None)
 
-    def matches(self, a: Artifact, hay: str | None = None) -> bool:
-        """``hay`` is an optional pre-computed ``search_text(a)`` (the GUI caches it)."""
+    def matches(self, a: Artifact, hay: str | None = None, flagged: bool | None = None,
+                bookmarked: bool = False, anomalous: bool = False) -> bool:
+        """``hay`` / ``flagged`` are optional pre-computed values (the GUI caches them)."""
+        if self.bookmarked_only and not bookmarked:
+            return False
+        if self.anomalies_only and not anomalous:
+            return False
+        if self.evidence_ids is not None and a.evidence_id not in self.evidence_ids:
+            return False
+        if self.flagged_only:
+            if flagged is None:
+                flagged = bool(classify(a))
+            if not flagged:
+                return False
         if self.platforms is not None and a.source not in self.platforms:
             return False
         if self.types is not None and a.artifact_type not in self.types:
@@ -66,8 +89,11 @@ class TimelineFilter:
             return all(t in hay for t in self._terms)
         return True
 
-    def apply(self, artifacts: Iterable[Artifact]) -> list[Artifact]:
-        return [a for a in artifacts if self.matches(a)]
+    def apply(self, artifacts: Iterable[Artifact], bookmarked_ids: Iterable[str] = (),
+              anomalous_ids: Iterable[str] = ()) -> list[Artifact]:
+        marked, odd = set(bookmarked_ids), set(anomalous_ids)
+        return [a for a in artifacts if self.matches(a, bookmarked=a.artifact_id in marked,
+                                                     anomalous=a.artifact_id in odd)]
 
     def describe(self) -> list[str]:
         """Human-readable lines for the report ("Filters applied")."""
@@ -82,6 +108,14 @@ class TimelineFilter:
             lines.append("To: " + self.end.strftime("%Y-%m-%d %H:%M:%S UTC"))
         if self._terms:
             lines.append("Search: " + self.text.strip())
+        if self.evidence_ids is not None:
+            lines.append("Evidence: " + ", ".join(sorted(self.evidence_ids)))
+        if self.flagged_only:
+            lines.append("Flagged findings only")
+        if self.anomalies_only:
+            lines.append("Anomalies only")
+        if self.bookmarked_only:
+            lines.append("Bookmarked only")
         return lines
 
 
