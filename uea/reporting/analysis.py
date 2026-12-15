@@ -24,6 +24,11 @@ class Finding:
     technique_name: str | None = None
 
     @property
+    def tactic(self) -> str | None:
+        """ATT&CK tactic (the attacker's goal) this technique belongs to."""
+        return TECHNIQUE_TACTIC.get(self.technique or "")
+
+    @property
     def attack_url(self) -> str | None:
         if not self.technique:
             return None
@@ -50,6 +55,24 @@ RULES: list[tuple[str, str | None, str | None, tuple[str, ...]]] = [
     ("Authentication", "T1548.003", "Sudo and Sudo Caching", ("sudo:",)),
     ("Communication", None, None, ("sms ", "call to", "call from")),
     ("Suspicious file", "T1027", "Obfuscated Files or Information", ("high entropy",)),
+]
+
+# Main ATT&CK tactic for each technique used above.
+TECHNIQUE_TACTIC = {
+    "T1070.001": "Defense Evasion", "T1070.002": "Defense Evasion",
+    "T1070.003": "Defense Evasion", "T1070.004": "Defense Evasion",
+    "T1027": "Defense Evasion", "T1052.001": "Exfiltration", "T1048": "Exfiltration",
+    "T1567": "Exfiltration", "T1560.001": "Collection", "T1005": "Collection",
+    "T1105": "Command and Control", "T1543.003": "Persistence", "T1547.015": "Persistence",
+    "T1110": "Credential Access", "T1021.004": "Lateral Movement",
+    "T1548.003": "Privilege Escalation",
+}
+
+# Enterprise ATT&CK tactics in their usual left-to-right order.
+TACTIC_ORDER = [
+    "Initial Access", "Execution", "Persistence", "Privilege Escalation", "Defense Evasion",
+    "Credential Access", "Discovery", "Lateral Movement", "Collection",
+    "Command and Control", "Exfiltration", "Impact",
 ]
 
 CATEGORY_COLORS = {
@@ -79,6 +102,39 @@ def categories(findings: Iterable[Finding]) -> list[str]:
         if f.category not in seen:
             seen.append(f.category)
     return seen
+
+
+# ------------------------------------------------------------------ kill chain
+
+@dataclass
+class TacticStep:
+    tactic: str
+    first_seen: datetime
+    last_seen: datetime
+    techniques: dict[str, str]          # technique ID -> name
+    artifacts: list[Artifact]
+
+
+def kill_chain(artifacts: list[Artifact],
+               findings: dict[str, list[Finding]] | None = None) -> list[TacticStep]:
+    """Group flagged artifacts by ATT&CK tactic, in the order the tactics first appeared.
+
+    ``findings`` (artifact_id -> findings) can be passed to avoid re-classifying.
+    """
+    steps: dict[str, TacticStep] = {}
+    for a in sorted(artifacts, key=lambda x: x.timestamp):
+        found = findings.get(a.artifact_id, []) if findings is not None else classify(a)
+        for f in found:
+            if not f.tactic:
+                continue
+            step = steps.get(f.tactic)
+            if step is None:
+                step = steps[f.tactic] = TacticStep(f.tactic, a.timestamp, a.timestamp, {}, [])
+            step.last_seen = max(step.last_seen, a.timestamp)
+            step.techniques[f.technique] = f.technique_name
+            if a not in step.artifacts:
+                step.artifacts.append(a)
+    return sorted(steps.values(), key=lambda s: s.first_seen)
 
 
 # ------------------------------------------------------------------ activity chart
@@ -160,6 +216,11 @@ GLOSSARY: list[tuple[str, str]] = [
     ("mmssms.db / calllog.db", "Android databases holding text messages and call history."),
     ("MITRE ATT&CK", "A public knowledge base of attacker techniques. IDs such as T1070 "
                      "identify a technique so findings can be compared across cases."),
+    ("Tactic / technique", "In ATT&CK a tactic is the attacker's goal (e.g. Exfiltration) and "
+                           "a technique is how it is achieved (e.g. T1052.001 Exfiltration "
+                           "over USB)."),
+    ("IOC", "Indicator of compromise: an observable value such as an IP address, domain, "
+            "phone number, file name or hash that can be searched for in other systems."),
     ("UTC", "Coordinated Universal Time. All times in this report are converted to UTC so "
             "events from different devices line up."),
 ]
