@@ -1,0 +1,15 @@
+title: Hidden file with encrypted or packed content
+id: 5b0c6d1e-0004-4c1a-9f00-uea000000004
+status: experimental
+description: A dot-file (hidden on Linux/macOS) whose content looks encrypted or compressed.
+author: Ali (UEA team)
+tags:
+  - attack.defense-evasion
+  - attack.t1564.001
+detection:
+  entropy:
+    description|contains: 'high entropy'
+  hidden:
+    description|re: '/\.[^/\s]+$'
+  condition: entropy and hidden
+level: medium
