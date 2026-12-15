@@ -1,5 +1,8 @@
 """Windows + Linux artifact parsers (owner: Ahmed).
 
-Planned modules: registry.py, event_logs.py, prefetch.py, lnk.py,
-linux_logs.py (syslog/auth.log), shell_history.py
+Windows: prefetch.py, event_logs.py (EVTX), lnk.py (LNK + Jump Lists), registry.py
+(UserAssist, ShellBags, USB devices, Run keys).
+Linux: auth_log.py (auth.log / secure), shell_history.py, syslog.py, cron.py, wtmp.py
+(wtmp / btmp).
+Shared helpers live in _common.py and _xpress.py (skipped by parser discovery).
 """
