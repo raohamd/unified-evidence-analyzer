@@ -1,0 +1,21 @@
+title: Cloud storage sync tool used
+id: 5b0c6d1e-0005-4c1a-9f00-uea000000005
+status: experimental
+description: Tools such as rclone or MEGAsync are often used to copy data to cloud storage.
+author: Ali (UEA team)
+tags:
+  - attack.exfiltration
+  - attack.t1567.002
+detection:
+  tool:
+    description|contains:
+      - 'rclone'
+      - 'megasync'
+      - 'megacmd'
+      - 'dropbox.exe'
+  not_browser:
+    artifact_type:
+      - browser_history
+      - browser_cookie
+  condition: tool and not not_browser
+level: high

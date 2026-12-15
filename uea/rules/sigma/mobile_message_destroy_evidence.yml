@@ -1,0 +1,23 @@
+title: Message asking to delete or wipe data
+id: 5b0c6d1e-0003-4c1a-9f00-uea000000003
+status: experimental
+description: An SMS or chat message that tells someone to delete or wipe data.
+author: Ali (UEA team)
+tags:
+  - attack.defense-evasion
+  - attack.t1070
+logsource:
+  product: android
+detection:
+  message:
+    artifact_type:
+      - sms
+      - chat
+  wording:
+    description|contains:
+      - 'delete everything'
+      - 'wipe it'
+      - 'delete the files'
+      - 'remove all traces'
+  condition: message and wording
+level: high
