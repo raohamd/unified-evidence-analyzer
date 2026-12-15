@@ -182,6 +182,13 @@ def write_docx(data: ReportData, path: str | Path) -> str:
                rows, [1.8, 6, 2, 3.5, 9.5, 3.7])
     else:
         doc.add_paragraph("No evidence items recorded.")
+    if data.parser_issues:
+        doc.add_paragraph("Parser problems. Some evidence could not be read completely, so "
+                          "events from the files below may be missing from this report.")
+        _table(doc, ["Exhibit", "Parser", "Problem"],
+               [[r["evidence_id"], r["parser"],
+                 "\n".join(([f"Failed: {r['error']}"] if r["error"] else []) + r["warnings"])]
+                for r in data.parser_issues], [1.8, 7, 17.7])
 
     # ---------------------------------------------------------------- 5 narrative
     _heading(doc, f"{next(n)}.", "Attack narrative (MITRE ATT&CK kill chain)")

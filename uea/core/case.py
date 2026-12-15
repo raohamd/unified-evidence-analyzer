@@ -138,12 +138,15 @@ class Case:
                 res = run_parser(info, ev, evidence_id)
                 if res.status == "ok":
                     self.db.replace_artifacts(evidence_id, info.module, res.artifacts)
-                self.db.finish_parser_run(run_id, res.status, len(res.artifacts), res.error)
+                self.db.finish_parser_run(run_id, res.status, len(res.artifacts), res.error,
+                                          res.warnings)
                 results.append(res)
                 if on_result:
                     on_result(res)
         total = sum(len(r.artifacts) for r in results)
         errors = sum(r.status == "error" for r in results)
+        warned = sum(bool(r.warnings) for r in results)
         self.db.log_custody("Parsing finished", evidence_id, examiner,
-                            f"{total} artifacts, {errors} parser error(s)")
+                            f"{total} artifacts, {errors} parser error(s)"
+                            + (f", {warned} parser(s) with warnings" if warned else ""))
         return results

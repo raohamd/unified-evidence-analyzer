@@ -252,6 +252,17 @@ represents in its source (e.g. last run, first connected). Flagged findings come
 </table>
 {% if d.hashes_verified %}<p class="muted">Integrity checked at {{ d.generated_at | ts }} by re-computing the SHA-256 of each available evidence file.</p>{% endif %}
 {% else %}<p class="muted">No evidence items recorded.</p>{% endif %}
+{% if d.parser_issues %}
+<p><b>Parser problems.</b> Some evidence could not be read completely, so events from the files below may be missing from this report.</p>
+<table {{ tbl }}>
+  <tr><th>Exhibit</th><th>Parser</th><th>Problem</th></tr>
+  {% for r in d.parser_issues %}
+  <tr><td><b>{{ r.evidence_id }}</b></td><td class="mono">{{ r.parser }}</td>
+      <td>{% if r.error %}<span class="bad">Failed: {{ r.error }}</span>{% if r.warnings %}<br>{% endif %}{% endif %}
+          {% for w in r.warnings %}{{ w }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
 
 {# ================================================================ narrative #}
 {{ h("narrative") }}

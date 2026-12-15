@@ -5,7 +5,7 @@ One file per case (``<case folder>/case.db``) holding:
     case_info    name, examiner, created time, tool version
     evidence     every evidence item with its MD5 / SHA-1 / SHA-256 at acquisition
     custody_log  chain of custody: who did what to which evidence, and when (UTC)
-    parser_runs  which parser ran on which evidence, result and artifact count
+    parser_runs  which parser ran on which evidence, result, artifact count and warnings
     artifacts    every Artifact from every parser (the unified timeline)
 """
 
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from uea.core.artifact import Artifact
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: parser_runs.warnings
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS case_info (
@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS parser_runs (
     finished_at    TEXT,
     status         TEXT NOT NULL,
     artifact_count INTEGER DEFAULT 0,
-    error          TEXT
+    error          TEXT,
+    warnings       TEXT  -- JSON list of warnings the parser logged (damaged files, ...)
 );
 CREATE TABLE IF NOT EXISTS artifacts (
     artifact_id    TEXT PRIMARY KEY,
@@ -114,7 +115,15 @@ class CaseDB:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _migrate(self) -> None:
+        """Bring a case made by an older version up to date (adds columns, keeps data)."""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(parser_runs)")}
+        if "warnings" not in cols:
+            self.conn.execute("ALTER TABLE parser_runs ADD COLUMN warnings TEXT")
+            self.conn.commit()
 
     # ------------------------------------------------------------------ case info
     def set_info(self, key: str, value: str) -> None:
@@ -185,15 +194,28 @@ class CaseDB:
         return cur.lastrowid
 
     def finish_parser_run(self, run_id: int, status: str, count: int = 0,
-                          error: str | None = None) -> None:
+                          error: str | None = None, warnings: list[str] | None = None) -> None:
         self.conn.execute(
-            "UPDATE parser_runs SET finished_at=?, status=?, artifact_count=?, error=? WHERE id=?",
-            (utcnow(), status, count, error, run_id),
+            "UPDATE parser_runs SET finished_at=?, status=?, artifact_count=?, error=?,"
+            " warnings=? WHERE id=?",
+            (utcnow(), status, count, error, json.dumps(warnings) if warnings else None, run_id),
         )
         self.conn.commit()
 
     def parser_runs(self) -> list[dict]:
-        return [dict(r) for r in self.conn.execute("SELECT * FROM parser_runs ORDER BY id")]
+        out = []
+        for r in self.conn.execute("SELECT * FROM parser_runs ORDER BY id"):
+            d = dict(r)
+            d["warnings"] = json.loads(d["warnings"]) if d.get("warnings") else []
+            out.append(d)
+        return out
+
+    def parser_issues(self) -> list[dict]:
+        """The latest run of each parser on each evidence item, where it failed or warned."""
+        latest: dict[tuple[str, str], dict] = {}
+        for r in self.parser_runs():
+            latest[(r["evidence_id"], r["parser"])] = r
+        return [r for r in latest.values() if r["status"] == "error" or r["warnings"]]
 
     # ------------------------------------------------------------------ artifacts
     def add_artifacts(self, artifacts: Iterable[Artifact]) -> int:

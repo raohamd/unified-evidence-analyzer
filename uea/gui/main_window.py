@@ -331,7 +331,6 @@ class MainWindow(QMainWindow):
                   self.act_json, self.act_iocs, self.act_bookmark, self.act_unbookmark,
                   self.act_import, self.act_hashset, self.act_yara):
             a.setEnabled(has_case)
-        # The parser runner is part of the core engine (Hamd). Enable once it exists.
         self.act_parse.setEnabled(has_case and _parser_runner() is not None)
 
     def _update_count(self) -> None:
@@ -532,11 +531,26 @@ class MainWindow(QMainWindow):
         runner = _parser_runner()
         if runner is None or self.db is None:
             return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            runner(self.db)
+            results = runner(self.db, examiner=self.case_info.examiner or None)
         except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, "Run parsers", f"Parser run failed:\n{e}")
+            return
+        QApplication.restoreOverrideCursor()
         self.reload_timeline()
+        summary, details = parser_run_summary(results)
+        self._log("Parsers run", summary)
+        box = QMessageBox(self)
+        box.setWindowTitle("Run parsers")
+        box.setText(summary)
+        if details:
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setInformativeText("Some files could not be read completely. The problems are "
+                                   "saved in the case and listed in the report.")
+            box.setDetailedText(details)
+        box.exec()
 
     # ================================================================== background tasks
     def _run_task(self, title: str, worker: TaskWorker, on_done) -> None:
@@ -1053,6 +1067,25 @@ def artifact_html(a: Artifact, findings: list[Finding] | None = None,
                    f"<td style='font-family:monospace'>{e(str(v))}</td></tr>" for k, v in rows)
     parts.append(f"<table cellspacing='0' cellpadding='2'>{body}</table>")
     return "".join(parts)
+
+
+def parser_run_summary(results) -> tuple[str, str]:
+    """(one-line summary, problem details) for the (evidence_id, ParserResult) pairs."""
+    total = sum(len(r.artifacts) for _, r in results)
+    errors = [(ev, r) for ev, r in results if r.status == "error"]
+    warned = [(ev, r) for ev, r in results if r.warnings]
+    evidence = len({ev for ev, _ in results})
+    summary = f"{total} artifacts from {evidence} evidence item(s)"
+    if errors:
+        summary += f", {len(errors)} parser error(s)"
+    if warned:
+        summary += f", {sum(len(r.warnings) for _, r in warned)} warning(s)"
+    lines = []
+    for ev, r in errors:
+        lines.append(f"{ev}  {r.parser}: ERROR {r.error}")
+    for ev, r in warned:
+        lines += [f"{ev}  {r.parser}: {w}" for w in r.warnings]
+    return summary, "\n".join(lines)
 
 
 def _parser_runner():
