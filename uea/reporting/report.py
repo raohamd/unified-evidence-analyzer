@@ -67,6 +67,7 @@ class ReportData:
     artifacts: list[Artifact]
     evidence: list[dict[str, Any]] = field(default_factory=list)
     custody: list[dict[str, Any]] = field(default_factory=list)
+    parser_issues: list[dict[str, Any]] = field(default_factory=list)  # failed or warned runs
     bookmarks: dict[str, dict] = field(default_factory=dict)
     audit: list[dict] = field(default_factory=list)
     conclusions: list[tuple[str, str]] = field(default_factory=list)  # (heading, text)
@@ -156,6 +157,7 @@ def build_report(case: CaseInfo, artifacts: list[Artifact], db=None,
                  verify_hashes: bool = False, bookmarks: dict | None = None,
                  work_hours: WorkHours | None = None) -> ReportData:
     evidence, custody = load_case_tables(db) if db is not None else ([], [])
+    parser_issues = db.parser_issues() if db is not None and hasattr(db, "parser_issues") else []
     if bookmarks is None:
         bookmarks = BookmarkStore(db).all() if db is not None else {}
     audit = AuditLog(db).entries() if db is not None else []
@@ -169,7 +171,8 @@ def build_report(case: CaseInfo, artifacts: list[Artifact], db=None,
     if verify_hashes:
         verify_evidence(evidence)
     return ReportData(case=case, artifacts=artifacts, evidence=evidence,
-                      custody=custody, bookmarks=bookmarks, audit=audit,
+                      custody=custody, parser_issues=parser_issues, bookmarks=bookmarks,
+                      audit=audit,
                       conclusions=conclusions, hash_sets=hash_sets,
                       work_hours=work_hours or WorkHours(), filters=list(filters or []),
                       total_artifacts=total_artifacts, hashes_verified=verify_hashes)

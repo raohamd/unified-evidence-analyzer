@@ -85,3 +85,15 @@ def test_parse_time_local_zone():
     t = parse_time("2024-03-14 14:00:00", "Asia/Karachi")
     assert t.hour == 9 and t.tzinfo == timezone.utc
     assert parse_time("1601-01-01 00:00:00") is None
+
+
+def test_parse_time_unknown_zone_is_an_error():
+    with pytest.raises(ValueError, match="unknown time zone"):
+        parse_time("2024-03-14 14:00:00", "Mars/Olympus_Mons")
+
+
+def test_l2tcsv_unknown_zone_row_is_skipped_and_reported(tmp_path):
+    bad = L2T.replace("03/14/2024,09:15:02,UTC", "03/14/2024,09:15:02,Nowhere/Land")
+    r = import_timeline_csv(_write(tmp_path, "l2t.csv", bad), "EV005")
+    assert len(r.artifacts) == 1 and r.skipped == 2
+    assert any("unknown time zone 'Nowhere/Land'" in e for e in r.errors)

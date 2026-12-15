@@ -235,3 +235,31 @@ def test_firefox_places(tmp_path):
     assert sha256_file(db) == before
     for a in arts:
         json.dumps(a.extra)
+
+
+def test_chrome_skips_history_folder_and_unreadable_files(tmp_path):
+    """Windows has a *folder* called History; a file that can't be read must not stop the rest."""
+    from uea.core.evidence import open_evidence
+
+    root = tmp_path / "evidence"
+    (root / "Users/alice/AppData/Local/Microsoft/Windows/History").mkdir(parents=True)
+    make_chrome_history(root / "Users/alice/AppData/Local/Google/Chrome/User Data/Default/History")
+    make_chrome_history(root / "Users/bob/AppData/Local/Google/Chrome/User Data/Default/History")
+
+    class Flaky:
+        """The core evidence object, but bob's History can't be read (like a damaged file)."""
+
+        def __init__(self, ev):
+            self._ev = ev
+
+        def __getattr__(self, name):
+            return getattr(self._ev, name)
+
+        def open_file(self, path):
+            if "/bob/" in path and path.endswith("/History"):
+                raise OSError("simulated read error")
+            return self._ev.open_file(path)
+
+    with open_evidence(root) as ev:
+        arts = chrome.parse(Flaky(ev), "EV001")
+    assert len(arts) == 3 and all(a.user == "alice" for a in arts)

@@ -15,7 +15,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # Core test deps only (the GUI's PySide6 is not needed for tests).
-      - run: pip install pytest ruff pytsk3 libewf-python tzdata
+          cache: pip
+      # Qt needs these system libraries to run without a screen on Ubuntu.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      # Everything the tests use: core, all parsers (python-evtx, python-registry), the GUI
+      # (PySide6, pytest-qt) and reports (Jinja2, python-docx, PyYAML, YARA, QR code), Pillow for the EXIF cross-check.
+      - run: pip install -r requirements-dev.txt pytest-qt pyyaml python-docx yara-python segno pillow tzdata
       - run: ruff check .
-      - run: pytest -v
+      - run: pytest -v -rs
+        env:
+          QT_QPA_PLATFORM: offscreen

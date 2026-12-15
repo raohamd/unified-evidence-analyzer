@@ -48,6 +48,10 @@ def bad(t):
     return c(t, "31")
 
 
+def warn(t):
+    return c(t, "33")
+
+
 def dim(t):
     return c(t, "90")
 
@@ -207,7 +211,12 @@ def cmd_parse(a):
             def show(r):
                 status = {"ok": ok, "error": bad}.get(r.status, dim)(r.status.upper().ljust(7))
                 print(f"  {status} {r.parser:<45} {len(r.artifacts):>6} artifacts  "
-                      f"{r.seconds:6.2f}s" + (f"  {bad(r.error)}" if r.error else ""))
+                      f"{r.seconds:6.2f}s" + (f"  {bad(r.error)}" if r.error else "")
+                      + (f"  {warn(str(len(r.warnings)) + ' warning(s)')}" if r.warnings else ""))
+                for w in r.warnings[:3]:
+                    print(dim(f"            ! {w}"))
+                if len(r.warnings) > 3:
+                    print(dim(f"            ! ... see 'stats' for all {len(r.warnings)}"))
 
             results = case.run_parsers(eid, only=a.only, on_result=show)
             print(dim(f"  total {sum(len(r.artifacts) for r in results)} artifacts stored"))
@@ -237,8 +246,19 @@ def cmd_stats(a):
                  short_ts(s["first"]), short_ts(s["last"])] for s in case.db.stats()]
         table(rows, ["ev", "platform", "type", "count", "first (UTC)", "last (UTC)"])
         print(head("\nParser runs"))
-        table([[r["id"], r["evidence_id"], r["parser"], r["status"], r["artifact_count"]]
-               for r in case.db.parser_runs()], ["run", "ev", "parser", "status", "artifacts"])
+        table([[r["id"], r["evidence_id"], r["parser"], r["status"], r["artifact_count"],
+                len(r["warnings"]) or ""]
+               for r in case.db.parser_runs()],
+              ["run", "ev", "parser", "status", "artifacts", "warnings"])
+        issues = case.db.parser_issues()
+        if issues:
+            print(head("\nParser problems (latest run)"))
+            for r in issues:
+                print(f"{r['evidence_id']}  {r['parser']}")
+                if r["error"]:
+                    print("  " + bad(f"error: {r['error']}"))
+                for w in r["warnings"]:
+                    print("  " + warn(f"! {w}"))
 
 
 def cmd_custody(a):
