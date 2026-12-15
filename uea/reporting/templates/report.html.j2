@@ -4,15 +4,17 @@
   pdf=False: browser version (full CSS, chart, search). pdf=True: simple markup for Qt's PDF printer.
 #}
 {% set platforms = stats.by_platform | map(attribute=0) | list %}
-{% set sections = [("summary", "Executive summary"), ("scope", "Case details, scope and methodology"),
+{% set sections = [("summary", "Executive summary"), ("conclusions", "Examiner's conclusions"),
+                   ("scope", "Case details, scope and methodology"),
                    ("evidence", "Evidence items and integrity"), ("narrative", "Attack narrative (MITRE ATT&CK kill chain)"),
                    ("findings", "Key findings"), ("iocs", "Indicators of compromise (IOCs)"),
-                   ("correlation", "Cross-device correlation"), ("anomalies", "Anomalies"),
+                   ("correlation", "Cross-device correlation"), ("graph", "Relationship graph"),
+                   ("anomalies", "Anomalies"),
                    ("bookmarks", "Examiner bookmarks and notes"), ("activity", "Activity overview"),
                    ("timeline", "Unified timeline of events"), ("custody", "Chain of custody"),
                    ("declaration", "Examiner's declaration and report verification")] %}
 {% macro tags(found) %}{% for c in found | cats %}{% if pdf %}<font color="{{ tagc.get(c, '#333') }}"><b>[{{ c }}]</b></font> {% else %}<span class="tag" style="background:{{ tagc.get(c, '#333') }}">{{ c }}</span>{% endif %}{% endfor %}{% endmacro %}
-{% macro h(n) %}<h2 id="{{ sections[n - 1][0] }}"><span class="no">{{ n }}.</span>{% if pdf %}&nbsp; {% endif %}{{ sections[n - 1][1] }}</h2>{% endmacro %}
+{% macro h(key) %}{% for id, title in sections if id == key %}<h2 id="{{ id }}"><span class="no">{{ sections.index((id, title)) + 1 }}.</span>{% if pdf %}&nbsp; {% endif %}{{ title }}</h2>{% endfor %}{% endmacro %}
 {% macro appendix_c() %}
 <h2 id="appendix-c"><span class="no">C.</span>Examiner activity log</h2>
 {% if d.audit %}
@@ -32,6 +34,7 @@
   body { font-family: "Times New Roman", serif; font-size: 9pt; color: #111; }
   h1 { font-size: 17pt; margin: 0; }
   h2 { font-size: 11.5pt; margin-top: 16px; margin-bottom: 4px; color: #0f2a44; }
+  h3 { font-size: 10pt; margin-top: 8px; margin-bottom: 2px; color: #0f2a44; }
   th { background-color: #e9edf2; text-align: left; font-weight: bold; }
   .banner { background-color: #0f2a44; color: #ffffff; font-weight: bold; }
   .muted { color: #555; }
@@ -126,6 +129,9 @@
   .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 26px; }
   .sign .line { border-bottom: 1px solid var(--ink); height: 38px; }
   .sign small { color: var(--muted); }
+  h3.sub { font-family: Georgia, serif; color: var(--navy); font-size: 15px; margin: 16px 0 4px; }
+  .graph { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px; background: #fff; }
+  .graph svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
   footer { border-top: 1px solid var(--line); margin-top: 36px; padding-top: 10px; font-size: 11.5px;
            color: var(--muted); display: flex; justify-content: space-between; gap: 20px; }
   @page { size: A4 landscape; margin: 14mm;
@@ -179,8 +185,8 @@ Examiner: {{ case.examiner or "-" }} &nbsp;|&nbsp; Issued {{ d.generated_at | ts
 included because filters were applied: {{ d.filters | join("; ") }}.</p>
 {% endif %}
 
-{# ================================================================ 1 #}
-{{ h(1) }}
+{# ================================================================ summary #}
+{{ h("summary") }}
 <p>This report sets out the results of the examination of <b>{{ d.evidence | length }}</b> evidence item(s)
 in case <b>{{ case.case_number or "-" }}</b>. Analysis recovered <b>{{ d.artifacts | length }}</b> artifacts from
 {{ platforms | join(", ") or "no sources" }}, dated between <b>{{ stats.first | ts or "-" }}</b> and
@@ -189,8 +195,8 @@ in case <b>{{ case.case_number or "-" }}</b>. Analysis recovered <b>{{ d.artifac
 {%- if by_category %} ({% for c, n in by_category %}{{ c | lower }}: {{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %},
 mapping to <b>{{ attack | length }}</b> MITRE ATT&amp;CK technique(s) across <b>{{ chain | length }}</b> tactic(s){% if chain %}
  ({% for st in chain %}{{ st.tactic }}{{ " → " if not loop.last }}{% endfor %}){% endif %}.
-<b>{{ iocs | length }}</b> indicator(s) of compromise were extracted; <b>{{ linked | length }}</b> link events across
-different devices. <b>{{ anomalies | length }}</b> event(s) show anomalies such as off-hours activity. The examiner
+<b>{{ iocs | length }}</b> indicator(s) of compromise were extracted; <b>{{ linked | length }}</b> of them appear on
+more than one device. <b>{{ anomalies | length }}</b> event(s) show anomalies such as off-hours activity. The examiner
 bookmarked <b>{{ bookmarked | length }}</b> item(s) with notes.
 {% if busiest %}The busiest period began {{ busiest.start | ts }} ({{ busiest.total }} events in {{ bucket_label }}).{% endif %}</p>
 {% if not pdf %}
@@ -203,8 +209,18 @@ bookmarked <b>{{ bookmarked | length }}</b> item(s) with notes.
 </div>
 {% endif %}
 
-{# ================================================================ 2 #}
-{{ h(2) }}
+{# ================================================================ conclusions #}
+{{ h("conclusions") }}
+{% if d.conclusions %}
+{% for heading, text in d.conclusions %}
+<h3 class="sub">{{ heading }}</h3>
+<p>{{ text | nl2br }}</p>
+{% endfor %}
+<p class="muted">Written by the examiner. Conclusions are the examiner's opinion based on the evidence in this report.</p>
+{% else %}<p class="muted">The examiner has not recorded conclusions for this case.</p>{% endif %}
+
+{# ================================================================ scope #}
+{{ h("scope") }}
 <table class="kv" {{ tbl }}>
   <tr><th>Case number</th><td>{{ case.case_number or "-" }}</td></tr>
   <tr><th>Case title</th><td>{{ case.case_name or "-" }}</td></tr>
@@ -216,11 +232,11 @@ bookmarked <b>{{ bookmarked | length }}</b> item(s) with notes.
 <p>Each evidence item was registered and hashed (MD5, SHA-1, SHA-256) on intake and processed read-only;
 original media were not modified. Artifacts were extracted by platform-specific parsers and merged into a single
 timeline. <b>All timestamps are normalised to UTC.</b> The column "timestamp meaning" records what each time
-represents in its source (e.g. last run, first connected). Flagged findings come from keyword rules mapped to
-MITRE ATT&amp;CK; they are leads for review, not conclusions.</p>
+represents in its source (e.g. last run, first connected). Flagged findings come from
+{{ d.detection_sources | join("; ") }}; they are leads for review, not conclusions.</p>
 
-{# ================================================================ 3 #}
-{{ h(3) }}
+{# ================================================================ evidence #}
+{{ h("evidence") }}
 {% if d.evidence %}
 <table {{ tbl }}>
   <tr><th>Exhibit</th><th>Source</th><th>Type</th><th>Registered (UTC)</th><th>Acquisition hashes</th><th>Integrity</th></tr>
@@ -236,8 +252,9 @@ MITRE ATT&amp;CK; they are leads for review, not conclusions.</p>
 </table>
 {% if d.hashes_verified %}<p class="muted">Integrity checked at {{ d.generated_at | ts }} by re-computing the SHA-256 of each available evidence file.</p>{% endif %}
 {% else %}<p class="muted">No evidence items recorded.</p>{% endif %}
-{# ================================================================ 4 #}
-{{ h(4) }}
+
+{# ================================================================ narrative #}
+{{ h("narrative") }}
 {% if chain %}
 <p>Flagged events grouped by ATT&amp;CK tactic, in the order each tactic was first seen. This is the
 examiner's working reconstruction of events, based on the artifacts listed.</p>
@@ -268,8 +285,8 @@ examiner's working reconstruction of events, based on the artifacts listed.</p>
 {% endif %}
 {% else %}<p class="muted">No events mapped to ATT&amp;CK tactics.</p>{% endif %}
 
-{# ================================================================ 5 #}
-{{ h(5) }}
+{# ================================================================ findings #}
+{{ h("findings") }}
 {% if notable %}
 <table {{ tbl }}>
   <tr><th>Time (UTC)</th><th>Category</th><th>ATT&amp;CK</th><th>Finding</th><th>Exhibit</th><th>User</th></tr>
@@ -277,14 +294,15 @@ examiner's working reconstruction of events, based on the artifacts listed.</p>
   <tr><td class="time">{{ a.timestamp | ts }}</td>
       <td>{{ tags(found) }}</td>
       <td>{% for f in found if f.technique %}{% if pdf %}<span class="mono">{{ f.technique }}</span>{% else %}<a class="tid" href="{{ f.attack_url }}" title="{{ f.technique_name }}">{{ f.technique }}</a>{% endif %}<br>{% endfor %}</td>
-      <td>{{ a.description }}<br><span class="ptype">{{ a.source.value }} · {{ a.artifact_type.value }}{% if a.timestamp_desc %} · {{ a.timestamp_desc }}{% endif %}</span></td>
+      <td>{{ a.description }}<br><span class="ptype">{{ a.source.value }} · {{ a.artifact_type.value }}{% if a.timestamp_desc %} · {{ a.timestamp_desc }}{% endif %}</span>
+          {%- for f in found if f.rule %}<br><span class="ptype"><b>{{ f.category }}:</b> {{ f.rule }}</span>{% endfor %}</td>
       <td><b>{{ a.evidence_id }}</b></td><td>{{ a.user or "-" }}</td></tr>
   {% endfor %}
 </table>
 {% else %}<p class="muted">No artifacts matched the flagging rules.</p>{% endif %}
 
-{# ================================================================ 6 #}
-{{ h(6) }}
+{# ================================================================ iocs #}
+{{ h("iocs") }}
 {% if iocs %}
 <p>Observable values extracted automatically from the events. They can be searched for on other systems or
 shared with a SOC / threat-intelligence team (the GUI exports them as CSV).</p>
@@ -298,8 +316,8 @@ shared with a SOC / threat-intelligence team (the GUI exports them as CSV).</p>
 </table>
 {% else %}<p class="muted">No indicators found.</p>{% endif %}
 
-{# ================================================================ 7 #}
-{{ h(7) }}
+{# ================================================================ correlation #}
+{{ h("correlation") }}
 {% if linked or accounts_linked %}
 <p>Values that appear on more than one device or platform. They link separate pieces of evidence into one
 sequence of events.</p>
@@ -316,8 +334,24 @@ sequence of events.</p>
   {% for i in accounts_linked %}<b>{{ i.display }}</b> ({{ i.evidence_ids | sort | join(", ") }}; {{ i.count }} events){{ "; " if not loop.last }}{% endfor %}.</p>{% endif %}
 {% else %}<p class="muted">No values were found on more than one device.</p>{% endif %}
 
-{# ================================================================ 8 #}
-{{ h(8) }}
+{# ================================================================ graph #}
+{{ h("graph") }}
+{% if graph.empty %}<p class="muted">Nothing to draw.</p>
+{% elif pdf %}
+<p>Links between user accounts, evidence items and indicators (number of events in which they appear together).
+Indicators seen on two or more devices are marked "linked".</p>
+<table {{ tbl }}>
+  <tr><th>From</th><th>To</th><th>Events</th></tr>
+  {% for a, b, n in graph.rows() %}<tr><td>{{ a }}</td><td>{{ b }}</td><td>{{ n }}</td></tr>{% endfor %}
+</table>
+{% else %}
+<p>Each line links a user account or indicator to an evidence item it appears on; thicker lines mean more events.
+Red indicators appear on two or more devices. Hover over a box or line for details.</p>
+<div class="graph">{{ graph_svg }}</div>
+{% endif %}
+
+{# ================================================================ anomalies #}
+{{ h("anomalies") }}
 <p>Working hours assumed: {{ d.work_hours.describe() }}.</p>
 {% if anomaly_rows %}
 <table {{ tbl }}>
@@ -328,8 +362,9 @@ sequence of events.</p>
   {% endfor %}
 </table>
 {% else %}<p class="muted">No anomalies detected.</p>{% endif %}
-{# ================================================================ 9 #}
-{{ h(9) }}
+
+{# ================================================================ bookmarks #}
+{{ h("bookmarks") }}
 {% if bookmarked %}
 <table {{ tbl }}>
   <tr><th>Time (UTC)</th><th>Artifact</th><th>Examiner note</th><th>Exhibit</th></tr>
@@ -342,8 +377,8 @@ sequence of events.</p>
 </table>
 {% else %}<p class="muted">No artifacts were bookmarked.</p>{% endif %}
 
-{# ================================================================ 10 #}
-{{ h(10) }}
+{# ================================================================ activity #}
+{{ h("activity") }}
 {% if pdf %}
 <p>Events per {{ bucket_label }} (only periods with activity are listed).</p>
 <table {{ tbl }}>
@@ -356,8 +391,8 @@ sequence of events.</p>
 <div class="legend"><span><i style="background:#0f2a44"></i>Other events</span><span><i style="background:#9b1c1c"></i>Flagged events</span></div>
 {% else %}<p class="muted">No activity to show.</p>{% endif %}
 
-{# ================================================================ 11 #}
-{{ h(11) }}
+{# ================================================================ timeline #}
+{{ h("timeline") }}
 {% if not pdf %}
 <div class="search"><input id="q" type="search" placeholder="Search this timeline…" aria-label="Search timeline">
   <span id="count" class="muted">{{ d.artifacts | length }} entries</span></div>
@@ -381,8 +416,8 @@ sequence of events.</p>
   {% endfor %}
 </table>
 
-{# ================================================================ 12 #}
-{{ h(12) }}
+{# ================================================================ custody #}
+{{ h("custody") }}
 {% if d.custody %}
 <table {{ tbl }}>
   <tr><th>Date / time (UTC)</th><th>Action</th><th>Exhibit</th><th>By</th><th>Remarks</th></tr>
@@ -393,8 +428,8 @@ sequence of events.</p>
 </table>
 {% else %}<p class="muted">No custody entries recorded.</p>{% endif %}
 
-{# ================================================================ 13 #}
-{{ h(13) }}
+{# ================================================================ declaration #}
+{{ h("declaration") }}
 <p>I declare that the examination described in this report was carried out by me or under my supervision, that
 the evidence was handled in line with the chain of custody above, and that the findings are a true and accurate
 record of the data recovered, to the best of my knowledge.</p>
