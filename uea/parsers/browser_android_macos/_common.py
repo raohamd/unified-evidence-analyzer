@@ -19,6 +19,7 @@ Three jobs:
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import shutil
@@ -28,6 +29,8 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
+
+log = logging.getLogger(__name__)
 
 UTC = timezone.utc
 
@@ -107,11 +110,15 @@ def iter_evidence_files(evidence, match) -> Iterator[tuple[str, Path]]:
     """
     # 1. Future core API: evidence.walk() -> paths, evidence.open_file(path) -> bytes/file
     if is_image_api(evidence):
-        for p in evidence.walk():
-            ep = _norm(str(p))
-            if match(ep):
-                with _materialise(evidence, ep) as local:
+        for entry in evidence.walk():
+            ep = _norm(str(entry))
+            if getattr(entry, "is_dir", False) or not match(ep):
+                continue
+            try:
+                with _materialise(evidence, ep, entry) as local:
                     yield ep, local
+            except OSError as exc:
+                log.warning("could not read %s: %s", ep, exc)
         return
 
     # 2. EvidenceItem dataclass or a plain path
@@ -131,12 +138,15 @@ def iter_evidence_files(evidence, match) -> Iterator[tuple[str, Path]]:
 
 
 @contextmanager
-def _materialise(evidence, ep: str) -> Iterator[Path]:
+def _materialise(evidence, ep: str, entry=None) -> Iterator[Path]:
     """Write a file (and SQLite sidecars, if present) from an image into a temp folder."""
     tmp = Path(tempfile.mkdtemp(prefix="uea_"))
     try:
         local = tmp / PurePosixPath(ep).name
-        _write(evidence.open_file(ep), local)
+        if getattr(entry, "deleted", False):  # a deleted file is read by inode, not by path
+            _write(evidence.read_entry(entry), local)
+        else:
+            _write(evidence.open_file(ep), local)
         for suffix in _SIDECARS:
             try:
                 _write(evidence.open_file(ep + suffix), Path(str(local) + suffix))

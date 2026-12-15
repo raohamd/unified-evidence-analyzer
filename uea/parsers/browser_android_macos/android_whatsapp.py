@@ -36,7 +36,7 @@ from uea.parsers.browser_android_macos._common import (
 log = logging.getLogger(__name__)
 
 FILENAMES = ["msgstore.db"]
-_TYPE = ArtifactType.OTHER
+_TYPE = ArtifactType.INSTANT_MESSAGE
 
 # message_type (new) / media_wa_type (legacy)
 _MEDIA = {0: "text", 1: "image", 2: "audio", 3: "video", 4: "contact", 5: "location",
