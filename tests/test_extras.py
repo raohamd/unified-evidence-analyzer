@@ -159,7 +159,8 @@ def test_html_report_has_conclusions_and_graph(db, tmp_path):
     assert "Sigma rule(s)" in html
     assert '<span class="no">15.</span>' in html          # 15 numbered sections
     pdf_html = render_html(data, pdf=True)
-    assert "Relationship graph" in pdf_html and "<svg" not in pdf_html.split("Relationship")[1][:2000]
+    assert "Relationship graph" in pdf_html
+    assert "<svg" not in pdf_html.split("Relationship")[1][:2000]
 
 
 def test_docx_report(db, tmp_path):

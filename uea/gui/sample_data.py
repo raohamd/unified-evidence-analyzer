@@ -13,7 +13,7 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
-from uea.core.case_db import CaseDB
+from uea.core.case_db import CaseDB, EvidenceRecord
 
 PKT = timezone(timedelta(hours=5))  # some devices recorded local Pakistan time
 UTC = timezone.utc
@@ -172,10 +172,10 @@ def populate_case_db(db: CaseDB, examiner: str = "Ali") -> None:
     db.log_custody("Case created", examiner=examiner, notes="Sample case")
     for i, e in enumerate(SAMPLE_EVIDENCE):
         added = (start + timedelta(minutes=20 * i)).isoformat()
-        db.conn.execute(
-            "INSERT OR REPLACE INTO evidence VALUES (?,?,?,?,?,?,?)",
-            (e["evidence_id"], e["path"], e["kind"], e["md5"], e["sha1"], e["sha256"], added),
-        )
+        db.add_evidence(EvidenceRecord(
+            evidence_id=e["evidence_id"], path=e["path"], kind=e["kind"], md5=e["md5"],
+            sha1=e["sha1"], sha256=e["sha256"], added_at=added, examiner=examiner,
+        ), replace=True)
         db.log_custody("Evidence added and hashed", evidence_id=e["evidence_id"],
                        examiner=examiner, notes=e["path"])
     db.conn.commit()

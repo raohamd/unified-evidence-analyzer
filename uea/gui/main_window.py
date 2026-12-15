@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 from uea import __version__
 from uea.core.artifact import Artifact
-from uea.core.case_db import CaseDB
+from uea.core.case_db import CaseDB, EvidenceRecord, utcnow
 from uea.core.evidence import detect_kind
 from uea.gui.conclusions import ConclusionsEditor
 from uea.gui.dialogs import HashWorker, ReportDialog
@@ -513,14 +513,12 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _evidence_hashed(self, path: str, hashes: dict) -> None:
-        # TODO(Hamd): replace with the core evidence-loader API when it is ready.
-        n = self.db.conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0]
-        ev_id = f"EV{n + 1:03d}"
-        self.db.conn.execute(
-            "INSERT INTO evidence VALUES (?,?,?,?,?,?,?)",
-            (ev_id, path, detect_kind(path), hashes["md5"], hashes["sha1"], hashes["sha256"],
-             datetime.now(timezone.utc).isoformat()))
-        self.db.conn.commit()
+        ev_id = self.db.next_evidence_id()
+        self.db.add_evidence(EvidenceRecord(
+            evidence_id=ev_id, path=path, kind=detect_kind(path), md5=hashes["md5"],
+            sha1=hashes["sha1"], sha256=hashes["sha256"], added_at=utcnow(),
+            size_bytes=Path(path).stat().st_size, examiner=self.case_info.examiner or None,
+        ))
         self.db.log_custody("Evidence added and hashed", evidence_id=ev_id,
                             examiner=self.case_info.examiner or None,
                             notes=f"{path} sha256={hashes['sha256']}")
@@ -719,11 +717,10 @@ class MainWindow(QMainWindow):
         if not arts:
             QMessageBox.information(self, "YARA scan", "No files matched the rules.")
             return
-        self.db.conn.execute(
-            "INSERT OR REPLACE INTO evidence VALUES (?,?,?,?,?,?,?)",
-            (ev_id, folder, "folder (YARA scan)", None, None, None,
-             datetime.now(timezone.utc).isoformat()))
-        self.db.conn.commit()
+        self.db.add_evidence(EvidenceRecord(
+            evidence_id=ev_id, path=folder, kind="folder (YARA scan)", md5=None, sha1=None,
+            sha256=None, added_at=utcnow(), examiner=self.case_info.examiner or None,
+        ), replace=True)
         self.db.add_artifacts(arts)
         self.db.log_custody("YARA scan", evidence_id=ev_id,
                             examiner=self.case_info.examiner or None,

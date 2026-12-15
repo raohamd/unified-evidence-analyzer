@@ -23,6 +23,9 @@ uea/
     artifact.py      # shared Artifact record format (everyone uses this)
     evidence.py      # open raw/E01 images, folders, Android backups
     hashing.py       # MD5/SHA-1/SHA-256 of evidence and files
+    timeutil.py      # Chrome, Firefox, Windows, Android, macOS times -> UTC
+    runner.py        # finds and runs parsers
+    case.py          # Case: the entry point for the CLI and GUI
     case_db.py       # SQLite case DB: evidence, chain of custody, artifacts
   parsers/
     windows_linux/          # Ahmed
@@ -86,7 +89,8 @@ Artifact(
 )
 ```
 
-A template parser is in `uea/parsers/windows_linux/example_parser.py`.
+Template parsers are in `uea/parsers/windows_linux/example_parser.py` (files) and
+`uea/parsers/browser_android_macos/example_sqlite_parser.py` (SQLite).
 
 ## Setup on Windows
 
@@ -115,7 +119,7 @@ A template parser is in `uea/parsers/windows_linux/example_parser.py`.
    ```powershell
    python -c "import pytsk3, pyewf; print('ok')"
    pytest
-   python -m uea
+   python -m uea commands
    ```
 
 ### WSL2 fallback (if pytsk3/libewf won't install on Windows)
@@ -133,6 +137,41 @@ pip install -r requirements-dev.txt
 ```
 Windows drives are visible at `/mnt/c/...`, so you can keep images on Windows and analyse them
 from WSL. For the GUI under WSL, Windows 11 WSLg displays Qt windows automatically.
+
+## Using the core engine (command line)
+
+```powershell
+python tools/make_sample_evidence.py             # synthetic test evidence into evidence/
+python -m uea new-case cases/DEMO --name "Demo case" --examiner Hamd
+python -m uea inspect evidence/usb_stick.E01      # partitions + files, without adding it
+python -m uea verify-image evidence/usb_stick.E01 # check an E01 against its stored hashes
+python -m uea add-evidence cases/DEMO evidence/usb_stick.E01 --label "USB stick"
+python -m uea parse cases/DEMO --all              # run every parser, store artifacts
+python -m uea timeline cases/DEMO --from 2026-11-21 --limit 30
+python -m uea verify cases/DEMO                   # re-hash, prove evidence unchanged
+python -m uea custody cases/DEMO                  # chain-of-custody log
+python -m uea export cases/DEMO --format csv -o timeline.csv
+```
+
+`python -m uea commands` lists every command. `python -m uea` on its own opens the GUI, and
+`python -m uea --help` shows the GUI options (`--sample`, `--case`, `--sample-report`, `--import`).
+
+### Guides for the team
+
+- [Writing a parser](docs/parser-guide.md) (Ahmed, Hafsah), with two templates to copy
+- [Using the core from the GUI and reports](docs/gui-and-report-guide.md) (Ali)
+
+### Writing a parser in short
+
+Drop a module anywhere under `uea/parsers/` with a `parse(evidence, evidence_id)` function; it is
+discovered automatically (`python -m uea parsers`). Read files only through the `evidence` object:
+
+```python
+for entry in evidence.find("*/Windows/Prefetch/*.pf"):   # case-insensitive glob
+    data = evidence.read_file(entry.path)                  # bytes
+```
+
+This works the same for disk images (raw/E01), folders, zip/tar and Android backups.
 
 ## Test data
 
