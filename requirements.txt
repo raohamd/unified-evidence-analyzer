@@ -8,6 +8,9 @@ python-evtx>=0.8.1        # Windows .evtx event logs
 
 # macOS parsers (plistlib is in the standard library)
 
+# Time zones: Windows has no system zone database, so zoneinfo needs this package
+tzdata; sys_platform == "win32"
+
 # GUI + reporting
 PySide6>=6.7
 Jinja2>=3.1

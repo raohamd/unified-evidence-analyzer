@@ -16,6 +16,6 @@ jobs:
         with:
           python-version: "3.12"
       # Core test deps only (the GUI's PySide6 is not needed for tests).
-      - run: pip install pytest ruff pytsk3 libewf-python
+      - run: pip install pytest ruff pytsk3 libewf-python tzdata
       - run: ruff check .
       - run: pytest -v
