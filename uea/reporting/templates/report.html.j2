@@ -12,7 +12,7 @@
                    ("timeline", "Unified timeline of events"), ("custody", "Chain of custody"),
                    ("declaration", "Examiner's declaration and report verification")] %}
 {% macro tags(found) %}{% for c in found | cats %}{% if pdf %}<font color="{{ tagc.get(c, '#333') }}"><b>[{{ c }}]</b></font> {% else %}<span class="tag" style="background:{{ tagc.get(c, '#333') }}">{{ c }}</span>{% endif %}{% endfor %}{% endmacro %}
-{% macro h(n) %}<h2 id="{{ sections[n - 1][0] }}"><span class="no">{{ n }}.</span>{{ sections[n - 1][1] }}</h2>{% endmacro %}
+{% macro h(n) %}<h2 id="{{ sections[n - 1][0] }}"><span class="no">{{ n }}.</span>{% if pdf %}&nbsp; {% endif %}{{ sections[n - 1][1] }}</h2>{% endmacro %}
 {% macro appendix_c() %}
 <h2 id="appendix-c"><span class="no">C.</span>Examiner activity log</h2>
 {% if d.audit %}
@@ -188,7 +188,7 @@ in case <b>{{ case.case_number or "-" }}</b>. Analysis recovered <b>{{ d.artifac
 <p><b>{{ notable | length }}</b> artifact(s) were flagged for examiner attention
 {%- if by_category %} ({% for c, n in by_category %}{{ c | lower }}: {{ n }}{{ ", " if not loop.last }}{% endfor %}){% endif %},
 mapping to <b>{{ attack | length }}</b> MITRE ATT&amp;CK technique(s) across <b>{{ chain | length }}</b> tactic(s){% if chain %}
-({% for st in chain %}{{ st.tactic }}{{ " → " if not loop.last }}{% endfor %}){% endif %}.
+ ({% for st in chain %}{{ st.tactic }}{{ " → " if not loop.last }}{% endfor %}){% endif %}.
 <b>{{ iocs | length }}</b> indicator(s) of compromise were extracted; <b>{{ linked | length }}</b> link events across
 different devices. <b>{{ anomalies | length }}</b> event(s) show anomalies such as off-hours activity. The examiner
 bookmarked <b>{{ bookmarked | length }}</b> item(s) with notes.

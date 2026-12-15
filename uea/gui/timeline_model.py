@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timezone, tzinfo
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
 
 from uea.core.artifact import Artifact
 from uea.gui.filters import TimelineFilter, search_text
@@ -39,6 +39,13 @@ def tz_label(tz: tzinfo | None) -> str:
     mins = int(off.total_seconds() // 60)
     sign = "+" if mins >= 0 else "-"
     return f"UTC{sign}{abs(mins) // 60:02d}:{abs(mins) % 60:02d}"
+
+
+def _readable(hex_color: str) -> QColor:
+    """Category colours are dark; make them lighter when the app uses a dark theme."""
+    c = QColor(hex_color)
+    base = QGuiApplication.palette().color(QPalette.ColorRole.Base)
+    return c.lighter(230) if base.lightness() < 128 else c
 
 
 class TimelineModel(QAbstractTableModel):
@@ -178,7 +185,7 @@ class TimelineModel(QAbstractTableModel):
             if col == COL_PLATFORM:
                 return QColor(PLATFORM_COLORS.get(a.source.value, "#57606a"))
             if col == COL_FLAGS and self._findings[row]:
-                return QColor(CATEGORY_COLORS.get(self._findings[row][0].category, "#9b1c1c"))
+                return _readable(CATEGORY_COLORS.get(self._findings[row][0].category, "#9b1c1c"))
             if col == COL_ANOM:
                 return ANOMALY_FG
         if role == Qt.ItemDataRole.FontRole and col in (COL_PLATFORM, COL_FLAGS, COL_ANOM):
