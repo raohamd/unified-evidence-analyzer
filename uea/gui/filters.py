@@ -37,6 +37,7 @@ class TimelineFilter:
     flagged_only: only artifacts matched by the analysis rules (see analysis.classify).
     anomalies_only: only artifacts with an anomaly (see intel.detect_anomalies).
     bookmarked_only: only artifacts the examiner bookmarked.
+    hide_known_good: hide artifacts whose hash is in a known-good set (e.g. NSRL).
     """
 
     platforms: set[SourcePlatform] | None = None
@@ -48,6 +49,7 @@ class TimelineFilter:
     flagged_only: bool = False
     anomalies_only: bool = False
     bookmarked_only: bool = False
+    hide_known_good: bool = False
     _terms: list[str] = field(default_factory=list, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -60,12 +62,14 @@ class TimelineFilter:
         return (self.platforms is None and self.types is None and self.start is None
                 and self.end is None and not self._terms and not self.flagged_only
                 and not self.bookmarked_only and not self.anomalies_only
-                and self.evidence_ids is None)
+                and self.evidence_ids is None and not self.hide_known_good)
 
     def matches(self, a: Artifact, hay: str | None = None, flagged: bool | None = None,
                 bookmarked: bool = False, anomalous: bool = False) -> bool:
         """``hay`` / ``flagged`` are optional pre-computed values (the GUI caches them)."""
         if self.bookmarked_only and not bookmarked:
+            return False
+        if self.hide_known_good and str(a.extra.get("hashset", "")).startswith("known-good"):
             return False
         if self.anomalies_only and not anomalous:
             return False
@@ -116,6 +120,8 @@ class TimelineFilter:
             lines.append("Anomalies only")
         if self.bookmarked_only:
             lines.append("Bookmarked only")
+        if self.hide_known_good:
+            lines.append("Known-good files (hash set) hidden")
         return lines
 
 

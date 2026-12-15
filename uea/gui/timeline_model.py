@@ -62,11 +62,16 @@ class TimelineModel(QAbstractTableModel):
 
     # data ------------------------------------------------------------------
     def set_artifacts(self, artifacts: list[Artifact], bookmarks: dict | None = None,
-                      work_hours: WorkHours | None = None) -> None:
+                      work_hours: WorkHours | None = None,
+                      findings: list[list[Finding]] | None = None) -> None:
+        """``findings`` (one list per artifact) can be passed if already computed,
+        e.g. by the background loader, so big cases are not classified twice."""
         self.beginResetModel()
         self._rows = list(artifacts)
         self._hay = [search_text(a) for a in self._rows]
-        self._findings = [classify(a) for a in self._rows]
+        if findings is None or len(findings) != len(self._rows):
+            findings = [classify(a) for a in self._rows]
+        self._findings = list(findings)
         odd = detect_anomalies(self._rows, work_hours)
         self._anomalies = [odd.get(a.artifact_id, []) for a in self._rows]
         self._bookmarks = dict(bookmarks or {})
@@ -164,8 +169,9 @@ class TimelineModel(QAbstractTableModel):
             return a
         if role == Qt.ItemDataRole.ToolTipRole:
             if col == COL_FLAGS:
-                lines = [f"{f.category}: {f.technique} {f.technique_name} ({f.tactic})"
-                         if f.technique else f.category for f in self._findings[row]]
+                lines = [(f"{f.category}: {f.technique} {f.technique_name} ({f.tactic})"
+                          if f.technique else f.category)
+                         + (f" – {f.rule}" if f.rule else "") for f in self._findings[row]]
                 bm = self._bookmarks.get(a.artifact_id)
                 if bm:
                     lines.append(f"★ Note: {bm['note'] or '(none)'}")
