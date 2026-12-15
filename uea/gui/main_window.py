@@ -1,4 +1,8 @@
-"""Main window: case handling, timeline, histogram, bookmarks and export."""
+"""Main window: case handling, timeline, histogram, bookmarks, analysis tools and export.
+
+Slow work (opening a big case, importing a timeline, YARA scans, loading hash sets) runs
+in a background thread with a progress dialog, so the window never freezes.
+"""
 
 from __future__ import annotations
 
@@ -39,16 +43,25 @@ from uea import __version__
 from uea.core.artifact import Artifact
 from uea.core.case_db import CaseDB
 from uea.core.evidence import detect_kind
+from uea.gui.conclusions import ConclusionsEditor
 from uea.gui.dialogs import HashWorker, ReportDialog
 from uea.gui.filter_panel import FilterPanel
+from uea.gui.graph_view import GraphView
 from uea.gui.histogram import ActivityHistogram
 from uea.gui.sample_data import SAMPLE_CASE, populate_case_db
 from uea.gui.timeline_model import COL_TIME, PLATFORM_COLORS, TimelineModel, TimelineProxy
+from uea.gui.workers import LoadedCase, TaskWorker, analyse, load_case_job
+from uea.importers.case_import import next_evidence_id, register_import
+from uea.importers.timeline_csv import import_timeline_csv
+from uea.reporting import sigma, yara_scan
 from uea.reporting.analysis import CATEGORY_COLORS, Finding, classify
 from uea.reporting.audit import AuditLog
 from uea.reporting.bookmarks import BookmarkStore, add_demo_bookmarks
 from uea.reporting.export import write_csv, write_json
-from uea.reporting.intel import EntityIndex, WorkHours, extract_iocs, write_iocs_csv
+from uea.reporting.graph import build_graph
+from uea.reporting.hashsets import KNOWN_BAD, KNOWN_GOOD, HashSetStore, read_hash_file
+from uea.reporting.intel import IOC, EntityIndex, WorkHours, extract_iocs, write_iocs_csv
+from uea.reporting.notes import CaseNotes, add_demo_notes
 from uea.reporting.report import CaseInfo, build_report, write_html, write_pdf
 
 APP_NAME = "Unified Evidence Analyzer"
@@ -68,11 +81,19 @@ class MainWindow(QMainWindow):
         self.bookmarks: BookmarkStore | None = None
         self.audit: AuditLog | None = None
         self.entity_index: EntityIndex | None = None
+        self.notes: CaseNotes | None = None
+        self.hashsets: HashSetStore | None = None
+        self._task: TaskWorker | None = None
+        self._iocs: list[IOC] = []
         self.work_hours = WorkHours()
         self.case_path: str | None = None
         self.case_info = CaseInfo()
         self.settings = QSettings("UEA", "UnifiedEvidenceAnalyzer")
         self._hash_worker: HashWorker | None = None
+
+        for folder in self.settings.value("sigma_dirs", []) or []:
+            if Path(folder).is_dir():
+                sigma.load_rules_dir(folder)
 
         self.resize(1450, 900)
         self._build_actions()
@@ -103,10 +124,24 @@ class MainWindow(QMainWindow):
                               "Register an image/backup and hash it (MD5, SHA-1, SHA-256)")
         self.act_parse = act("Run parsers", self.run_parsers, "Ctrl+R",
                              "Run all parsers on the case evidence")
+        self.act_import = act("Import timeline…", self.import_timeline, "Ctrl+I",
+                              "Import a CSV timeline from Plaso or KAPE "
+                              "(EvtxECmd, MFTECmd, PECmd)")
+        self.act_hashset = act("Load hash set…", self.load_hash_set,
+                               tip="Load known-good (e.g. NSRL) or known-bad hashes")
+        self.act_yara = act("YARA scan folder…", self.run_yara_scan,
+                            tip="Scan exported files or a mounted image with YARA rules")
+        self.act_sigma = act("Load Sigma rules…", self.load_sigma_rules,
+                             tip="Add a folder of Sigma .yml rules to the analysis")
+        self.act_hide_good = act("Hide known-good files", self._apply_filter,
+                                 tip="Hide events whose file hash is in a known-good set")
+        self.act_hide_good.setCheckable(True)
         self.act_html = act("Export HTML report…", lambda: self.export_report("HTML"),
                             "Ctrl+Shift+H", "Write the case report as HTML")
         self.act_pdf = act("Export PDF report…", lambda: self.export_report("PDF"),
                            "Ctrl+Shift+P", "Write the case report as PDF")
+        self.act_docx = act("Export Word report…", lambda: self.export_report("DOCX"),
+                            "Ctrl+Shift+W", "Write the case report as an editable Word file")
         self.act_csv = act("Export CSV…", lambda: self.export_data("CSV"),
                            tip="Export the timeline as CSV (Excel, Timesketch)")
         self.act_json = act("Export JSON…", lambda: self.export_data("JSON"),
@@ -125,18 +160,25 @@ class MainWindow(QMainWindow):
 
         mb = self.menuBar()
         m = mb.addMenu("&File")
-        for a in (self.act_new, self.act_open, self.act_sample):
-            m.addAction(a)
-        m.addSeparator()
-        m.addAction(self.act_quit)
+        for a in (self.act_new, self.act_open, self.act_sample, None, self.act_import, None,
+                  self.act_quit):
+            if a is None:
+                m.addSeparator()
+            else:
+                m.addAction(a)
         m = mb.addMenu("&Edit")
         for a in (self.act_find, self.act_copy, self.act_bookmark, self.act_unbookmark):
             m.addAction(a)
         m = mb.addMenu("E&vidence")
-        m.addAction(self.act_add_ev)
-        m.addAction(self.act_parse)
+        for a in (self.act_add_ev, self.act_parse, self.act_import, None, self.act_yara,
+                  self.act_hashset, self.act_hide_good, None, self.act_sigma):
+            if a is None:
+                m.addSeparator()
+            else:
+                m.addAction(a)
         m = mb.addMenu("&Report")
-        for a in (self.act_html, self.act_pdf, None, self.act_csv, self.act_json, self.act_iocs):
+        for a in (self.act_html, self.act_pdf, self.act_docx, None, self.act_csv,
+                  self.act_json, self.act_iocs):
             if a is None:
                 m.addSeparator()
             else:
@@ -148,8 +190,8 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         for a in (self.act_new, self.act_open, self.act_sample, None, self.act_add_ev,
-                  self.act_parse, None, self.act_bookmark, None, self.act_html, self.act_pdf,
-                  self.act_csv):
+                  self.act_import, self.act_parse, None, self.act_bookmark, None,
+                  self.act_html, self.act_pdf, self.act_docx, self.act_csv):
             if a is None:
                 tb.addSeparator()
             else:
@@ -232,6 +274,12 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.detail, "Details")
         self.tabs.addTab(self.related, "Related events")
         self.tabs.addTab(self.ioc_table, "IOCs")
+        self.conclusions = ConclusionsEditor()
+        self.conclusions.saved.connect(
+            lambda n: self._log("Conclusions saved", f"{n} section(s) with text"))
+        self.tabs.addTab(self.conclusions, "Conclusions")
+        self.graph_view = GraphView()
+        self.tabs.addTab(self.graph_view, "Graph")
 
         self.right_split = QSplitter(Qt.Orientation.Vertical)
         self.right_split.addWidget(top)
@@ -270,7 +318,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("window/main_split", self.main_split.saveState())
         self.settings.setValue("window/right_split", self.right_split.saveState())
         self.settings.setValue("display_tz", self.tz_box.currentIndex())
-            # ================================================================== state
+
+    # ================================================================== state
     def _update_title(self) -> None:
         name = Path(self.case_path).name if self.case_path else "no case open"
         self.setWindowTitle(f"{APP_NAME} – {name}")
@@ -278,8 +327,9 @@ class MainWindow(QMainWindow):
 
     def _update_actions(self) -> None:
         has_case = self.db is not None
-        for a in (self.act_add_ev, self.act_html, self.act_pdf, self.act_csv, self.act_json,
-                  self.act_iocs, self.act_bookmark, self.act_unbookmark):
+        for a in (self.act_add_ev, self.act_html, self.act_pdf, self.act_docx, self.act_csv,
+                  self.act_json, self.act_iocs, self.act_bookmark, self.act_unbookmark,
+                  self.act_import, self.act_hashset, self.act_yara):
             a.setEnabled(has_case)
         # The parser runner is part of the core engine (Hamd). Enable once it exists.
         self.act_parse.setEnabled(has_case and _parser_runner() is not None)
@@ -301,27 +351,48 @@ class MainWindow(QMainWindow):
         self.db, self.case_path = db, path
         self.bookmarks = BookmarkStore(db)
         self.audit = AuditLog(db)
+        self.notes = CaseNotes(db)
+        self.hashsets = HashSetStore(db)
         self.case_info = info or self._load_case_info(path)
+        self.conclusions.set_store(self.notes, self.case_info.examiner or None)
         self.reload_timeline()
         self._update_title()
         self._update_actions()
 
     def reload_timeline(self) -> None:
-        artifacts = self.db.timeline() if self.db else []
+        """Re-read the case. Case files are loaded in the background with a progress
+        dialog; the in-memory sample case is small, so it is loaded directly."""
+        if self.db is None:
+            self._show_loaded(analyse([]))
+            return
+        if self.case_path and Path(self.case_path).is_file():
+            worker = TaskWorker(parent=self)
+            worker.set_job(load_case_job(self.case_path, worker))
+            self._run_task("Loading case", worker, self._show_loaded)
+        else:
+            self._show_loaded(analyse(self.db.timeline(), hash_store=self.hashsets))
+
+    def _show_loaded(self, loaded: LoadedCase) -> None:
+        artifacts = loaded.artifacts
         evidence = ([dict(r) for r in self.db.conn.execute("SELECT * FROM evidence")]
                     if self.db else [])
         self.model.set_artifacts(artifacts, self.bookmarks.all() if self.bookmarks else {},
-                                 self.work_hours)
+                                 self.work_hours, loaded.findings)
         self.filters.set_available(artifacts, evidence)
         self.histogram.set_artifacts(artifacts, self.model.flagged_ids())
-        self.entity_index = EntityIndex(artifacts)
-        self._fill_iocs(artifacts)
+        self.entity_index = loaded.index
+        self._iocs = loaded.iocs
+        self._fill_iocs(loaded.iocs)
+        self.graph_view.set_graph(build_graph(artifacts, evidence, loaded.iocs))
         self.detail.clear()
         self.related.clear()
         self._apply_filter()
+        if loaded.known_good:
+            self.statusBar().showMessage(
+                f"{loaded.known_good} known-good file event(s) found. "
+                "Evidence > Hide known-good files hides them.", 6000)
 
-    def _fill_iocs(self, artifacts: list[Artifact]) -> None:
-        iocs = extract_iocs(artifacts)
+    def _fill_iocs(self, iocs: list[IOC]) -> None:
         self.ioc_table.setSortingEnabled(False)
         self.ioc_table.setRowCount(len(iocs))
         for r, i in enumerate(iocs):
@@ -349,7 +420,9 @@ class MainWindow(QMainWindow):
             self.audit.log(action, details, self.case_info.examiner or None)
 
     def _apply_filter(self) -> None:
-        self.proxy.set_filter(self.filters.current_filter())
+        f = self.filters.current_filter()
+        f.hide_known_good = self.act_hide_good.isChecked()
+        self.proxy.set_filter(f)
         self.histogram.set_selected(*self.filters.date_range())
         self._update_count()
 
@@ -410,8 +483,10 @@ class MainWindow(QMainWindow):
         db = CaseDB(":memory:")
         populate_case_db(db)
         add_demo_bookmarks(BookmarkStore(db), db.timeline())
+        add_demo_notes(CaseNotes(db))
         self._set_case(db, "sample (in memory)", CaseInfo(**SAMPLE_CASE))
-        self._log("Sample case loaded", "29 synthetic events, 3 demo bookmarks")
+        self._log("Sample case loaded", "29 synthetic events, 3 demo bookmarks, "
+                  "demo conclusions")
 
     def add_evidence(self) -> None:
         if self.db is None:
@@ -464,6 +539,222 @@ class MainWindow(QMainWindow):
         except Exception as e:  # noqa: BLE001
             QMessageBox.critical(self, "Run parsers", f"Parser run failed:\n{e}")
         self.reload_timeline()
+
+    # ================================================================== background tasks
+    def _run_task(self, title: str, worker: TaskWorker, on_done) -> None:
+        """Run ``worker`` with a progress dialog; call ``on_done(result)`` when it ends."""
+        if self._task is not None:
+            QMessageBox.information(self, title, "Another task is still running. "
+                                                 "Please wait for it to finish.")
+            return
+        dlg = QProgressDialog(f"{title}…", "Cancel", 0, 100, self)
+        dlg.setWindowTitle(title)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setMinimumDuration(300)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setMinimumWidth(420)
+
+        def progress(pct: int, msg: str) -> None:
+            if pct < 0:
+                dlg.setRange(0, 0)  # busy indicator: total unknown
+            else:
+                dlg.setRange(0, 100)
+                dlg.setValue(pct)
+            if msg:
+                dlg.setLabelText(msg)
+
+        def release() -> None:
+            # Called on done/failed/finished. Clearing _task here (not only when the
+            # thread has fully stopped) lets on_done start the next task, e.g. a reload.
+            if self._task is worker:
+                self._task = None
+            dlg.close()
+
+        def done(result) -> None:
+            release()
+            on_done(result)
+
+        def failed(msg: str) -> None:
+            release()
+            QMessageBox.critical(self, title, msg)
+
+        def finished() -> None:
+            release()
+            worker.deleteLater()
+
+        worker.progress.connect(progress)
+        dlg.canceled.connect(worker.cancel)
+        worker.done.connect(done)
+        worker.failed.connect(failed)
+        worker.finished.connect(finished)
+        self._task = worker
+        worker.start()
+
+    # ================================================================== analysis tools
+    def import_timeline(self) -> None:
+        if self.db is None:
+            return
+        folder = self.settings.value("last_import_dir") or str(Path("evidence").resolve())
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import timeline (Plaso / KAPE CSV)", folder,
+            "CSV timeline (*.csv);;All files (*)")
+        if not path:
+            return
+        self.settings.setValue("last_import_dir", str(Path(path).parent))
+        ev_id, ok = QInputDialog.getText(self, "Import timeline",
+                                         f"Evidence ID for {Path(path).name}:",
+                                         text=next_evidence_id(self.db))
+        ev_id = ev_id.strip()
+        if not ok or not ev_id:
+            return
+
+        def job(report):
+            report(-1, f"Reading {Path(path).name}…")
+            return import_timeline_csv(path, ev_id,
+                                       progress=lambda n: report(-1, f"Read {n:,} rows…"))
+
+        self._run_task("Import timeline", TaskWorker(job, self),
+                       lambda result: self._imported(path, ev_id, result))
+
+    def _imported(self, path: str, ev_id: str, result) -> None:
+        register_import(self.db, path, result, ev_id, self.case_info.examiner or None)
+        self._log("Timeline imported", f"{ev_id} {Path(path).name}: {result.summary()}")
+        text = f"{result.summary()}\n\nAdded to the case as {ev_id}."
+        if result.errors:
+            text += "\n\nProblems (first few):\n" + "\n".join(result.errors[:5])
+        QMessageBox.information(self, "Import timeline", text)
+        self.reload_timeline()
+
+    def load_hash_set(self) -> None:
+        if self.hashsets is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load hash set", str(Path("evidence").resolve()),
+            "Hash lists (*.txt *.csv *.md5 *.sha1 *.sha256 *.hash);;All files (*)")
+        if not path:
+            return
+        choices = ["Known-bad: flag events with these hashes",
+                   "Known-good: can be hidden (e.g. NSRL)"]
+        choice, ok = QInputDialog.getItem(self, "Load hash set", "What kind of list is this?",
+                                          choices, 0, False)
+        if not ok:
+            return
+        kind = KNOWN_BAD if choice == choices[0] else KNOWN_GOOD
+        name, ok = QInputDialog.getText(self, "Load hash set", "Name for this hash set:",
+                                        text=Path(path).stem)
+        name = name.strip()
+        if not ok or not name:
+            return
+
+        def job(report):
+            report(-1, f"Reading hashes from {Path(path).name}…")
+            return read_hash_file(path)
+
+        self._run_task("Load hash set", TaskWorker(job, self),
+                       lambda hashes: self._hashes_read(hashes, kind, name, path))
+
+    def _hashes_read(self, hashes: list[str], kind: str, name: str, path: str) -> None:
+        n = self.hashsets.add(hashes, kind, name)
+        if n == 0:
+            QMessageBox.warning(self, "Load hash set",
+                                "No MD5, SHA-1 or SHA-256 hashes were found in that file.")
+            return
+        self._log("Hash set loaded", f"{name} ({kind}, {n:,} hashes) from {path}")
+        what = ("Events with these hashes are flagged as 'Known-bad hash'." if kind == KNOWN_BAD
+                else "Use Evidence > Hide known-good files to hide matching events.")
+        QMessageBox.information(self, "Load hash set",
+                                f"Loaded {n:,} hashes as {kind} set '{name}'.\n\n{what}")
+        self.reload_timeline()
+
+    def run_yara_scan(self) -> None:
+        if self.db is None:
+            return
+        if not yara_scan.available():
+            QMessageBox.warning(self, "YARA scan", "YARA is not installed.\n\n"
+                                "Run:   pip install yara-python\nthen start the program again.")
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("YARA scan")
+        box.setText("Which YARA rules do you want to use?")
+        bundled = box.addButton("Bundled sample rules", QMessageBox.ButtonRole.AcceptRole)
+        one = box.addButton("A rule file…", QMessageBox.ButtonRole.AcceptRole)
+        many = box.addButton("A folder of rules…", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        rules: str | None = None
+        if box.clickedButton() == one:
+            rules, _ = QFileDialog.getOpenFileName(self, "YARA rule file", "",
+                                                   "YARA rules (*.yar *.yara);;All files (*)")
+            if not rules:
+                return
+        elif box.clickedButton() == many:
+            rules = QFileDialog.getExistingDirectory(self, "Folder with .yar files")
+            if not rules:
+                return
+        elif box.clickedButton() != bundled:
+            return
+        folder = QFileDialog.getExistingDirectory(
+            self, "Folder to scan (exported files or a mounted image)")
+        if not folder:
+            return
+        ev_id = next_evidence_id(self.db)
+        worker = TaskWorker(parent=self)
+
+        def job(report):
+            report(-1, "Compiling rules and listing files…")
+            return yara_scan.scan_folder(
+                folder, ev_id, rules,
+                progress=lambda d, t, name: report(int(100 * d / max(t, 1)),
+                                                   f"Scanning {d:,} of {t:,}: {name}"),
+                cancelled=lambda: worker.cancelled)
+
+        worker.set_job(job)
+        self._run_task("YARA scan", worker,
+                       lambda arts: self._yara_done(folder, ev_id, rules, arts))
+
+    def _yara_done(self, folder: str, ev_id: str, rules: str | None, arts: list) -> None:
+        rules_name = Path(rules).name if rules else "bundled sample rules"
+        self._log("YARA scan", f"{folder} with {rules_name}: {len(arts)} matching file(s)")
+        if not arts:
+            QMessageBox.information(self, "YARA scan", "No files matched the rules.")
+            return
+        self.db.conn.execute(
+            "INSERT OR REPLACE INTO evidence VALUES (?,?,?,?,?,?,?)",
+            (ev_id, folder, "folder (YARA scan)", None, None, None,
+             datetime.now(timezone.utc).isoformat()))
+        self.db.conn.commit()
+        self.db.add_artifacts(arts)
+        self.db.log_custody("YARA scan", evidence_id=ev_id,
+                            examiner=self.case_info.examiner or None,
+                            notes=f"{folder}: {len(arts)} file(s) matched {rules_name}")
+        QMessageBox.information(self, "YARA scan",
+                                f"{len(arts)} file(s) matched. They were added to the "
+                                f"timeline as {ev_id} and flagged as 'YARA match'.")
+        self.reload_timeline()
+
+    def load_sigma_rules(self) -> None:
+        if not sigma.available():
+            QMessageBox.warning(self, "Sigma rules", "PyYAML is not installed.\n\n"
+                                "Run:   pip install pyyaml\nthen start the program again.")
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Folder with Sigma rules (.yml)")
+        if not folder:
+            return
+        n = sigma.load_rules_dir(folder)
+        saved = list(self.settings.value("sigma_dirs", []) or [])
+        if folder not in saved:
+            self.settings.setValue("sigma_dirs", saved + [folder])
+        self._log("Sigma rules loaded", f"{n} rule(s) from {folder}")
+        text = (f"Read {n} rule(s) from {folder}.\n"
+                f"{len(sigma.rules())} Sigma rules are now active (including the bundled ones)."
+                "\n\nThis folder will be loaded again next time.")
+        errors = sigma.errors()
+        if errors:
+            text += "\n\nSkipped files:\n" + "\n".join(errors[:8])
+        QMessageBox.information(self, "Sigma rules", text)
+        if self.db is not None:
+            self.reload_timeline()
 
     # ================================================================== bookmarks
     def _selected(self) -> tuple[int, Artifact] | None:
@@ -529,7 +820,8 @@ class MainWindow(QMainWindow):
                           a.description, a.user or "", a.evidence_id, a.source_path or ""])
         QGuiApplication.clipboard().setText(text)
         self.statusBar().showMessage("Row copied to clipboard", 2500)
-            # ================================================================== export
+
+    # ================================================================== export
     def _ask_scope(self, what: str) -> list[Artifact] | None:
         shown, total = self.proxy.rowCount(), self.model.rowCount()
         if shown == total:
@@ -585,10 +877,13 @@ class MainWindow(QMainWindow):
         if self.db is None:
             return
         shown, total = self.proxy.rowCount(), self.model.rowCount()
-        dlg = ReportDialog(self.case_info, shown, total, fmt, self)
+        if self.conclusions.dirty:
+            self.conclusions.save()
+        dlg = ReportDialog(self.case_info, shown, total, "Word" if fmt == "DOCX" else fmt, self)
         if not dlg.exec():
             return
         self.case_info = dlg.case_info()
+        self.conclusions.examiner = self.case_info.examiner or None
         self._save_case_info()
         path = self._save_path(fmt, self._stem())
         if not path:
@@ -603,7 +898,13 @@ class MainWindow(QMainWindow):
             data = build_report(self.case_info, artifacts, db=self.db, filters=filters,
                                 total_artifacts=total, verify_hashes=dlg.verify.isChecked(),
                                 bookmarks=self.model.bookmarks(), work_hours=self.work_hours)
-            sha = write_html(data, path) if fmt == "HTML" else write_pdf(data, path)
+            if fmt == "DOCX":
+                from uea.reporting.docx_report import write_docx
+                sha = write_docx(data, path)
+            elif fmt == "PDF":
+                sha = write_pdf(data, path)
+            else:
+                sha = write_html(data, path)
         except Exception as e:  # noqa: BLE001
             QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, "Export report", f"Could not write the report:\n{e}")
@@ -614,7 +915,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Integrity warning",
                                 "Hash MISMATCH for: " + ", ".join(bad) +
                                 "\nThe evidence may have been altered. "
-                                "See section 3 of the report.")
+                                "See the section 'Evidence items and integrity'.")
         self._exported(f"{fmt} report", path, len(artifacts), sha)
 
     def export_data(self, fmt: str) -> None:
@@ -654,7 +955,10 @@ class MainWindow(QMainWindow):
     def about(self) -> None:
         QMessageBox.about(self, "About", f"<b>{APP_NAME}</b> {__version__}<br>"
                           "Multi-platform digital forensics: one timeline, one report.<br><br>"
-                          "Shortcuts: Ctrl+F search · Ctrl+B bookmark · Ctrl+C copy row")
+                          "Shortcuts: Ctrl+F search · Ctrl+B bookmark · Ctrl+C copy row · "
+                          "Ctrl+I import timeline<br><br>"
+                          f"Active Sigma rules: {len(sigma.rules())} · YARA: "
+                          f"{'installed' if yara_scan.available() else 'not installed'}")
 
     # ================================================================== detail
     def _show_detail(self, current, _previous=None) -> None:
@@ -688,6 +992,19 @@ class MainWindow(QMainWindow):
             self.table.scrollTo(idx, QAbstractItemView.ScrollHint.PositionAtCenter)
 
     def closeEvent(self, event) -> None:
+        if self.conclusions.dirty:
+            answer = QMessageBox.question(
+                self, "Unsaved conclusions", "Save your conclusions before closing?",
+                QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel)
+            if answer == QMessageBox.StandardButton.Cancel:
+                event.ignore()
+                return
+            if answer == QMessageBox.StandardButton.Save:
+                self.conclusions.save()
+        if self._task is not None and self._task.isRunning():
+            self._task.cancel()
+            self._task.wait(3000)
         self._save_layout()
         if self._hash_worker is not None and self._hash_worker.isRunning():
             self._hash_worker.cancel()
@@ -712,9 +1029,11 @@ def artifact_html(a: Artifact, findings: list[Finding] | None = None,
         items = []
         for f in findings:
             c = CATEGORY_COLORS.get(f.category, "#9b1c1c")
-            t = (f" – <a href='{f.attack_url}'>{e(f.technique)}</a> {e(f.technique_name)}"
-                 f" <i>({e(f.tactic or '')})</i>" if f.technique else "")
-            items.append(f"<span style='color:{c}'><b>{e(f.category)}</b></span>{t}")
+            t = (f" – <a href='{f.attack_url}'>{e(f.technique)}</a> "
+                 f"{e(f.technique_name or '')} <i>({e(f.tactic or '')})</i>"
+                 if f.technique else "")
+            r = f" – <i>{e(f.rule)}</i>" if f.rule else ""
+            items.append(f"<span style='color:{c}'><b>{e(f.category)}</b></span>{t}{r}")
         parts.append("<p>⚑ " + "<br>⚑ ".join(items) + "</p>")
     if anomalies:
         parts.append("<p style='color:#c27c0e'>◷ " + "<br>◷ ".join(e(n) for n in anomalies)
@@ -746,4 +1065,3 @@ def _parser_runner():
     except ImportError:
         return None
     return getattr(runner, "run_all", None)
-    

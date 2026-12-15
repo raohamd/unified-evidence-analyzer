@@ -112,7 +112,8 @@ def graph_svg(g: Graph, width: int = 1000) -> str:
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
            f'width="{width}" height="{height}" role="img" aria-label="Relationship graph" '
            f'font-family="Segoe UI, Arial, sans-serif" font-size="12">',
-           '<rect width="100%" height="100%" fill="#ffffff"/>']
+           # exact sizes: Qt's SVG renderer ignores "100%" here
+           f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff"/>']
     for kind, title in (("user", "User accounts"), ("exhibit", "Evidence items"),
                         ("ioc", "Indicators")):
         out.append(f'<text x="{xs[kind] + col_w / 2}" y="22" text-anchor="middle" '
