@@ -14,6 +14,7 @@ NetBIOS name of the machine it was on are kept in ``extra``.
 
 from __future__ import annotations
 
+import logging
 import re
 import struct
 from datetime import datetime
@@ -25,6 +26,7 @@ from uea.core.timeutil import from_filetime
 from uea.parsers.windows_linux._common import user_from_path
 
 NAME = "Windows LNK and Jump Lists"
+log = logging.getLogger(__name__)
 
 LNK_HEADER = b"\x4c\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
 CFB_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -307,7 +309,8 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
                 continue
             try:
                 artifacts.extend(handler(evidence, entry, evidence_id))
-            except (LnkError, struct.error, OSError, IndexError, ValueError):
+            except (LnkError, struct.error, OSError, IndexError, ValueError) as exc:
+                log.warning("LNK parser: could not read %s: %s", entry.path, exc)
                 continue
     artifacts.sort(key=lambda a: a.timestamp)
     return artifacts

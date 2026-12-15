@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
@@ -24,6 +25,7 @@ from uea.parsers.windows_linux._common import (
 )
 
 NAME = "Linux cron"
+log = logging.getLogger(__name__)
 
 _SCHEDULE = re.compile(r"^(@\w+|(?:\S+\s+){4}\S+)\s+(.*)$")
 _ENV = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=")
@@ -70,7 +72,8 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
             continue
         try:
             data = evidence.read_file(entry.path)
-        except OSError:
+        except OSError as exc:
+            log.warning("cron parser: could not read %s: %s", entry.path, exc)
             continue
         digest = hash_bytes(data)
         for job in crontab_jobs(data.decode("utf-8", errors="replace"), system):
@@ -88,7 +91,8 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
     for entry in syslog_files(evidence, "syslog", "messages", "cron", "cron.log"):
         try:
             data = read_log(evidence, entry)
-        except OSError:
+        except OSError as exc:
+            log.warning("cron parser: could not read %s: %s", entry.path, exc)
             continue
         root = system_root(entry.path)
         if root not in tz_cache:

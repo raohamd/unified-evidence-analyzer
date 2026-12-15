@@ -2,20 +2,23 @@
 
 These are binary files of fixed 384-byte ``utmp`` records (glibc on x86-64 and most other
 64-bit Linux systems). The times are stored in UTC, so no time zone guessing is needed.
-Rotated copies (``wtmp.1``, ``btmp.1``) are read too.
+Rotated copies (``wtmp.1``, ``btmp.1``, ``wtmp.2.gz``) are read too.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import logging
 import struct
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
 from uea.core.evidence import Evidence
 from uea.core.hashing import hash_bytes
 from uea.core.timeutil import from_unix
+from uea.parsers.windows_linux._common import read_log
 
 NAME = "Linux wtmp / btmp"
+log = logging.getLogger(__name__)
 
 RECORD = struct.Struct("<hxxi32s4s32s256shhiii16s20x")
 assert RECORD.size == 384
@@ -79,12 +82,14 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
         base = name.split(".", 1)[0]
         if base not in ("wtmp", "btmp") or "/var/log/" not in entry.path.lower():
             continue
-        if name.endswith(".gz"):
-            continue
         try:
-            data = evidence.read_file(entry.path)
-        except OSError:
+            data = read_log(evidence, entry)  # also unpacks rotated .gz copies
+        except OSError as exc:
+            log.warning("wtmp parser: could not read %s: %s", entry.path, exc)
             continue
+        if len(data) % RECORD.size:
+            log.warning("wtmp parser: %s is not a whole number of %d-byte records",
+                        entry.path, RECORD.size)
         failed = base == "btmp"
         digest = hash_bytes(data)
         for rec in parse_utmp(data):

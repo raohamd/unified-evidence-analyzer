@@ -212,3 +212,15 @@ def test_wtmp_and_btmp(tmp_path):
     login = arts[2]
     assert login.timestamp == t and login.user == "alice" and login.extra["address"] == "10.0.0.7"
     assert arts[1].user == "admin" and arts[1].extra["log"] == "btmp"
+
+
+def test_wtmp_reads_rotated_gz_copies(tmp_path):
+    t = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
+    write(tmp_path, "var/log/wtmp.2.gz", gzip.compress(utmp(7, "carol", "pts/3", "10.0.0.5", t)))
+    write(tmp_path, "var/log/btmp.1", utmp(6, "root", "ssh:notty", "198.51.100.4", t))
+    with open_evidence(tmp_path) as ev:
+        arts = wtmp.parse(ev, "EV001")
+    assert sorted(a.description for a in arts) == [
+        "Failed login for root on ssh:notty from 198.51.100.4",
+        "Login by carol on pts/3 from 10.0.0.5"]
+    assert {a.source_path for a in arts} == {"/var/log/wtmp.2.gz", "/var/log/btmp.1"}

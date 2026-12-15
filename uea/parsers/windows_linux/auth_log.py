@@ -9,6 +9,7 @@ use, new sessions, and account or group changes. Rotated copies (``auth.log.1``,
 
 from __future__ import annotations
 
+import logging
 import re
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
@@ -24,6 +25,7 @@ from uea.parsers.windows_linux._common import (
 )
 
 NAME = "Linux auth.log / secure"
+log = logging.getLogger(__name__)
 
 _IP = r"(?P<ip>[0-9a-fA-F:.]+)"
 # (category, regex on the message, description template)
@@ -108,7 +110,8 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
     for entry in syslog_files(evidence, "auth.log", "secure"):
         try:
             data = read_log(evidence, entry)
-        except OSError:
+        except OSError as exc:
+            log.warning("auth.log parser: could not read %s: %s", entry.path, exc)
             continue
         root = system_root(entry.path)
         if root not in tz_cache:

@@ -61,9 +61,10 @@ def test_prefetch_uncompressed_and_compressed(tmp_path):
     assert arts[-1].extra["compressed"] is True and arts[-1].description.startswith("RCLONE.EXE")
 
 
-def test_prefetch_skips_placeholder_samples(samples):
+def test_prefetch_skips_placeholder_samples(samples, caplog):
     with open_evidence(samples["dir"] / "windows_c_drive") as ev:
         assert prefetch.parse(ev, "EV001") == []
+    assert "could not read /Windows/Prefetch/CMD.EXE-0BD30981.pf" in caplog.text
 
 
 # --------------------------------------------------------------------------- event logs
@@ -268,6 +269,8 @@ def test_registry_usb_devices_and_shellbags():
     arts = registry.artifacts_from_hive("usrclass", usrclass, "EV001",
                                         "/Users/bob/AppData/Local/Microsoft/Windows/UsrClass.dat")
     paths = [a.extra["path"] for a in arts]
+    assert arts[0].description == "ShellBag entry: E:"
+    assert all(a.timestamp_desc == "ShellBag Key Last Written" for a in arts)
     assert paths == ["E:", "E:\\exfil", "E:\\exfil\\exfil"]
     assert arts[1].extra["modified"] == "2026-11-21T22:05:00+00:00"
     assert all(a.user == "bob" for a in arts)
@@ -277,3 +280,54 @@ def test_registry_parse_skips_non_hives(samples):
     pytest.importorskip("Registry")
     with open_evidence(samples["dir"] / "windows_c_drive") as ev:
         assert registry.parse(ev, "EV001") == []
+
+
+# --------------------------------------------------------------------------- review fixes
+
+def test_damaged_files_are_logged_with_their_path(tmp_path, caplog):
+    recent = tmp_path / "Users" / "bob" / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Recent"
+    recent.mkdir(parents=True)
+    (recent / "broken.lnk").write_bytes(b"not a shortcut")
+    (tmp_path / "Users" / "bob" / "NTUSER.DAT").write_bytes(b"not a hive")
+    with open_evidence(tmp_path) as ev:
+        assert lnk_parser.parse(ev, "EV001") == []
+        if registry_available():
+            assert registry.parse(ev, "EV001") == []
+    assert "LNK parser: could not read /Users/bob/AppData/Roaming/Microsoft/Windows/Recent/" \
+        "broken.lnk" in caplog.text
+    if registry_available():
+        assert "Registry parser: /Users/bob/NTUSER.DAT is not a registry hive" in caplog.text
+
+
+def test_evtx_damaged_file_is_logged(tmp_path, caplog):
+    pytest.importorskip("Evtx")
+    logs = tmp_path / "Windows" / "System32" / "winevt" / "Logs"
+    logs.mkdir(parents=True)
+    (logs / "Security.evtx").write_bytes(b"ElfFile\0" + b"\0" * 100)
+    (logs / "System.evtx").write_bytes(b"MZ not a log")
+    with open_evidence(tmp_path) as ev:
+        assert event_logs.parse(ev, "EV001") == []
+    assert "/Windows/System32/winevt/Logs/Security.evtx" in caplog.text
+    assert "EVTX parser: /Windows/System32/winevt/Logs/System.evtx is not an event log" \
+        in caplog.text
+
+
+def test_evtx_finds_loose_exported_logs(tmp_path):
+    logs = tmp_path / "Windows" / "System32" / "winevt" / "Logs"
+    logs.mkdir(parents=True)
+    for name in ("Security.evtx", "Application.evtx"):
+        (logs / name).write_bytes(b"")
+    (tmp_path / "exports").mkdir()
+    (tmp_path / "exports" / "dc01-security-export.evtx").write_bytes(b"")
+    with open_evidence(tmp_path) as ev:
+        found = sorted(e.path for e in event_logs.evtx_files(ev))
+    assert found == ["/Windows/System32/winevt/Logs/Security.evtx",
+                     "/exports/dc01-security-export.evtx"]
+
+
+def registry_available():
+    try:
+        import Registry  # noqa: F401
+    except ImportError:
+        return False
+    return True

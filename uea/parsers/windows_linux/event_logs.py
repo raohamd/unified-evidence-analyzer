@@ -9,6 +9,7 @@ Routine logons by SYSTEM, service and computer accounts are skipped too.
 
 from __future__ import annotations
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from uea.core.evidence import Evidence
 from uea.core.hashing import hash_bytes
 
 NAME = "Windows Event Logs (EVTX)"
+log = logging.getLogger(__name__)
 
 _NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 
@@ -187,6 +189,17 @@ def _wanted_file(name: str) -> bool:
                              "terminalservices-", "windows defender%4operational"))
 
 
+def evtx_files(evidence: Evidence) -> list:
+    """Event logs to read: the useful ones in winevt/Logs, plus any .evtx file elsewhere
+    (for example a folder of exported logs), whatever its name."""
+    out = []
+    for entry in evidence.find("*.evtx"):
+        if "/winevt/logs/" in entry.path.lower() and not _wanted_file(entry.name):
+            continue
+        out.append(entry)
+    return out
+
+
 def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
     try:
         from Evtx.Evtx import Evtx
@@ -194,20 +207,29 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
         raise RuntimeError("python-evtx is not installed: pip install python-evtx") from e
 
     artifacts: list[Artifact] = []
-    for entry in evidence.find("*/winevt/Logs/*.evtx"):
-        if not _wanted_file(entry.name):
-            continue
+    for entry in evtx_files(evidence):
+        bad = 0
         try:
-            digest = hash_bytes(evidence.read_file(entry.path))
-            with evidence.temp_copy(entry.path) as real, Evtx(str(real)) as log:
-                for record in log.records():
+            data = evidence.read_file(entry.path)
+            if not data.startswith(b"ElfFile\0"):
+                log.warning("EVTX parser: %s is not an event log (no ElfFile header)", entry.path)
+                continue
+            digest = hash_bytes(data)
+            with evidence.temp_copy(entry.path) as real, Evtx(str(real)) as evtx_log:
+                if not evtx_log.get_file_header().verify():
+                    log.warning("EVTX parser: %s has a damaged header, reading what is left",
+                                entry.path)
+                for record in evtx_log.records():
                     try:
                         art = artifact_from_xml(record.xml(), evidence_id, entry.path, digest)
                     except Exception:  # noqa: BLE001 - one damaged record must not stop the file
+                        bad += 1
                         continue
                     if art is not None:
                         artifacts.append(art)
-        except Exception:  # noqa: BLE001 - damaged or truncated log file: skip it
-            continue
+        except Exception as exc:  # noqa: BLE001 - damaged or truncated log file: skip the rest
+            log.warning("EVTX parser: could not read %s: %s", entry.path, exc)
+        if bad:
+            log.warning("EVTX parser: skipped %d damaged records in %s", bad, entry.path)
     artifacts.sort(key=lambda a: a.timestamp)
     return artifacts

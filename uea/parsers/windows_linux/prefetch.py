@@ -11,6 +11,7 @@ One artifact is created per stored run time: the newest is "Last Run", the other
 
 from __future__ import annotations
 
+import logging
 import struct
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
@@ -29,6 +30,7 @@ _LAYOUT = {
     30: (0x80, 8, 0xD0),   # 10 / 11
     31: (0x80, 8, 0xD0),   # 11 24H2
 }
+log = logging.getLogger(__name__)
 MAX_FILES = 200  # referenced file names kept in extra
 
 
@@ -128,7 +130,8 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
         try:
             data = evidence.read_file(entry.path)
             pf = parse_prefetch(data)
-        except (PrefetchError, struct.error, OSError, IndexError):
+        except (PrefetchError, struct.error, OSError, IndexError) as exc:
+            log.warning("Prefetch parser: could not read %s: %s", entry.path, exc)
             continue
         exe = pf["executable"] or entry.name.rsplit("-", 1)[0]
         full = _full_path(exe, pf["files"])

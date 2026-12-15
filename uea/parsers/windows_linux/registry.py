@@ -3,7 +3,7 @@
 Reads the hives with python-registry and extracts:
 
   * UserAssist (NTUSER.DAT): programs a user started from Explorer, run count, last run.
-  * ShellBags (UsrClass.dat, NTUSER.DAT): folders a user opened, including ones on USB
+  * ShellBags (UsrClass.dat, NTUSER.DAT): folders a user browsed, including ones on USB
     drives and network shares that may no longer exist.
   * USB storage devices (SYSTEM): vendor, product, serial, first install, last connect and
     last removal times.
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import codecs
 import io
+import logging
 import re
 import struct
 from datetime import datetime, timezone
@@ -31,6 +32,7 @@ from uea.core.timeutil import from_filetime
 from uea.parsers.windows_linux._common import user_from_path
 
 NAME = "Windows Registry"
+log = logging.getLogger(__name__)
 
 USERASSIST = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist"
 RUN_KEYS_SOFTWARE = (
@@ -347,7 +349,7 @@ def artifacts_from_hive(kind: str, root, evidence_id: str, source_path: str | No
             extra = {"key": "ShellBags", "path": e["path"],
                      **{k: e[k].isoformat() for k in ("modified", "created", "accessed")
                         if e[k]}}
-            add(e["key_written"], f"Folder opened (ShellBag): {e['path']}",
+            add(e["key_written"], f"ShellBag entry: {e['path']}",
                 "ShellBag Key Last Written", extra)
     if kind == "system":
         for e in usb_devices(root):
@@ -384,11 +386,14 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
         try:
             data = evidence.read_file(entry.path)
             if data[:4] != b"regf":
+                log.warning("Registry parser: %s is not a registry hive (no regf header)",
+                            entry.path)
                 continue
             hive = Registry.Registry(io.BytesIO(data))
             artifacts.extend(artifacts_from_hive(kind, hive.root(), evidence_id, entry.path,
                                                  hash_bytes(data)))
-        except Exception:  # noqa: BLE001 - damaged hive: skip it, keep the others
+        except Exception as exc:  # noqa: BLE001 - damaged hive: skip it, keep the others
+            log.warning("Registry parser: could not read %s: %s", entry.path, exc)
             continue
     artifacts.sort(key=lambda a: a.timestamp)
     return artifacts

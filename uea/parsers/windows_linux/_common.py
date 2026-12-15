@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import logging
 import re
 import zoneinfo
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from typing import NamedTuple
 from uea.core.evidence import Evidence, FileEntry
 
 UTC = timezone.utc
+log = logging.getLogger(__name__)
 
 _USER_DIR = re.compile(r"/(?:users|home|documents and settings)/([^/]+)/", re.IGNORECASE)
 
@@ -36,7 +38,8 @@ def read_log(evidence: Evidence, entry: FileEntry) -> bytes:
     if data[:2] == b"\x1f\x8b":
         try:
             return gzip.GzipFile(fileobj=io.BytesIO(data)).read()
-        except (OSError, EOFError):
+        except (OSError, EOFError) as exc:
+            log.warning("could not unpack %s: %s", entry.path, exc)
             return b""
     return data
 

@@ -8,6 +8,7 @@ Rotated copies (``syslog.1``, ``syslog.2.gz``) are read as well.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
@@ -23,6 +24,7 @@ from uea.parsers.windows_linux._common import (
 )
 
 NAME = "Linux syslog / messages"
+log = logging.getLogger(__name__)
 
 MAX_LINES_PER_FILE = 200_000
 CATEGORIES = (
@@ -50,7 +52,8 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
     for entry in syslog_files(evidence, "syslog", "messages", "kern.log"):
         try:
             data = read_log(evidence, entry)
-        except OSError:
+        except OSError as exc:
+            log.warning("syslog parser: could not read %s: %s", entry.path, exc)
             continue
         root = system_root(entry.path)
         if root not in tz_cache:

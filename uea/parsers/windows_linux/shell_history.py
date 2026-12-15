@@ -13,6 +13,7 @@ file is kept in ``extra["line"]`` so the order is not lost.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from uea.core.artifact import Artifact, ArtifactType, SourcePlatform
@@ -22,6 +23,7 @@ from uea.core.timeutil import from_unix
 from uea.parsers.windows_linux._common import text_lines, user_from_path
 
 NAME = "Linux shell history"
+log = logging.getLogger(__name__)
 
 HISTORY_FILES = (".bash_history", ".zsh_history", ".sh_history", ".ash_history",
                  ".histfile", "fish_history")
@@ -70,7 +72,8 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
             continue
         try:
             data = evidence.read_file(entry.path)
-        except OSError:
+        except OSError as exc:
+            log.warning("Shell history parser: could not read %s: %s", entry.path, exc)
             continue
         digest = hash_bytes(data)
         shell = entry.name.strip(".").split("_")[0]
