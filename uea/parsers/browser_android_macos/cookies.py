@@ -213,10 +213,10 @@ def read_binarycookies(data: bytes) -> list[dict]:
                 "<8I", page, off)
             expiry, created = struct.unpack_from("<2d", page, off + 40)
 
-            def cstr(rel, _off=off):
+            def cstr(rel, _off=off, _page=page):
                 start = _off + rel
-                end = page.index(b"\x00", start)
-                return page[start:end].decode("utf-8", "replace")
+                end = _page.index(b"\x00", start)
+                return _page[start:end].decode("utf-8", "replace")
 
             cookies.append({
                 "host": cstr(url_o), "name": cstr(name_o), "path": cstr(path_o),
