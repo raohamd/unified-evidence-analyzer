@@ -5,3 +5,4 @@ yara-python>=4.5   # YARA scanning (optional; app still works without it)
 pytest-qt>=4.4     # GUI tests
 pyinstaller>=6.0   # build Windows .exe
 segno>=1.6         # QR code in report
+tzdata>=2024.1     # time-zone names (e.g. Asia/Karachi) on Windows

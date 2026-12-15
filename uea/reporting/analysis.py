@@ -1,7 +1,8 @@
 ﻿"""Analysis helpers shared by the GUI and the reports (no Qt here).
 
 - ``classify()``: flags artifacts an investigator should look at first and maps them to
-  MITRE ATT&CK techniques.
+  MITRE ATT&CK techniques. Sources: the keyword RULES below, Sigma rules (sigma.py),
+  known-bad hash sets (hashsets.py) and YARA scan results (yara_scan.py).
 - ``activity_buckets()``: groups artifacts by time for the activity chart.
 - ``GLOSSARY``: short explanations of forensic terms used in the report.
 """
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from uea.core.artifact import Artifact
+from uea.reporting import sigma
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,7 @@ class Finding:
     category: str
     technique: str | None = None        # MITRE ATT&CK ID, e.g. "T1070.001"
     technique_name: str | None = None
+    rule: str | None = None             # Sigma rule title / hash set / YARA rule names
 
     @property
     def tactic(self) -> str | None:
@@ -66,6 +69,17 @@ TECHNIQUE_TACTIC = {
     "T1105": "Command and Control", "T1543.003": "Persistence", "T1547.015": "Persistence",
     "T1110": "Credential Access", "T1021.004": "Lateral Movement",
     "T1548.003": "Privilege Escalation",
+    "T1059.003": "Execution", "T1110.001": "Credential Access", "T1070": "Defense Evasion",
+    "T1564.001": "Defense Evasion", "T1567.002": "Exfiltration",
+    "T1003.001": "Credential Access",
+}
+
+# Names of techniques that can come from Sigma tags or YARA meta (not in RULES above).
+TECHNIQUE_NAMES = {
+    "T1059.003": "Windows Command Shell", "T1110.001": "Password Guessing",
+    "T1070": "Indicator Removal", "T1564.001": "Hidden Files and Directories",
+    "T1567.002": "Exfiltration to Cloud Storage", "T1003.001": "LSASS Memory",
+    **{tid: name for _c, tid, name, _w in RULES if tid},
 }
 
 # Enterprise ATT&CK tactics in their usual left-to-right order.
@@ -78,12 +92,17 @@ TACTIC_ORDER = [
 CATEGORY_COLORS = {
     "Anti-forensics": "#9b1c1c", "Removable media": "#8a4b00", "Data transfer": "#6b2f8f",
     "Persistence": "#1e4f8c", "Authentication": "#2f5d3a", "Communication": "#4b5563",
-    "Suspicious file": "#7a5c00",
+    "Suspicious file": "#7a5c00", "Sigma rule": "#0e6e6e", "Known-bad hash": "#b42318",
+    "YARA match": "#a0410d",
 }
 
 
 def classify(a: Artifact) -> list[Finding]:
-    """All findings for one artifact (empty list if nothing matched)."""
+    """All findings for one artifact (empty list if nothing matched).
+
+    A technique is listed once per artifact: if the keyword rules already found it,
+    a Sigma/YARA finding for the same technique is kept without the technique.
+    """
     text = " ".join([a.description, a.artifact_type.value,
                      json.dumps(a.extra, default=str)]).lower()
     out: list[Finding] = []
@@ -92,6 +111,29 @@ def classify(a: Artifact) -> list[Finding]:
             f = Finding(category, tid, tname)
             if f not in out:
                 out.append(f)
+    seen = {f.technique for f in out if f.technique}
+
+    def add(category: str, tid: str | None, rule: str | None) -> None:
+        if tid and tid in seen:
+            tid = None
+        if tid:
+            seen.add(tid)
+        f = Finding(category, tid, TECHNIQUE_NAMES.get(tid or "", tid), rule)
+        if f not in out:
+            out.append(f)
+
+    for hit in sigma.match(a):
+        if hit.technique and hit.tactic:
+            TECHNIQUE_TACTIC.setdefault(hit.technique, hit.tactic)
+        add("Sigma rule", hit.technique, hit.title)
+    mark = str(a.extra.get("hashset", ""))
+    if mark.startswith("known-bad"):
+        add("Known-bad hash", None, mark.split(":", 1)[-1].strip())
+    yara_rules = a.extra.get("yara")
+    if yara_rules:
+        attack = list(a.extra.get("yara_attack") or [])
+        names = ", ".join(yara_rules) if isinstance(yara_rules, list) else str(yara_rules)
+        add("YARA match", attack[0] if attack else None, names)
     return out
 
 
@@ -221,6 +263,17 @@ GLOSSARY: list[tuple[str, str]] = [
                            "over USB)."),
     ("IOC", "Indicator of compromise: an observable value such as an IP address, domain, "
             "phone number, file name or hash that can be searched for in other systems."),
+    ("Sigma rule", "An open, tool-independent format for describing suspicious log "
+                   "events. Matching rules are listed with their title."),
+    ("YARA rule", "A pattern (text or bytes) used to identify malware or tools inside "
+                  "files. Scanned files that match are listed as YARA matches."),
+    ("Hash set (NSRL)", "A list of file hashes. Known-good sets such as NIST NSRL hide "
+                        "standard operating-system files; known-bad sets flag known "
+                        "malware or contraband."),
+    ("Plaso / KAPE", "Widely used forensic tools. Their CSV timelines can be imported so "
+                     "their results appear in this timeline."),
+    ("Relationship graph", "A diagram linking devices, user accounts and indicators that "
+                           "appear together in the evidence."),
     ("UTC", "Coordinated Universal Time. All times in this report are converted to UTC so "
             "events from different devices line up."),
 ]

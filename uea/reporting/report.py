@@ -7,6 +7,7 @@ Typical use:
                         db.timeline(), db=db, verify_hashes=True)
     sha = write_html(data, "reports_out/case.html")   # returns SHA-256 of the file
     sha = write_pdf(data, "reports_out/case.pdf")      # needs PySide6
+    sha = write_docx(data, "reports_out/case.docx")    # see docx_report.py
 
 HTML uses Jinja2 only. PDF is printed with Qt (QTextDocument + QPdfWriter), which numbers
 the pages automatically.
@@ -27,6 +28,7 @@ from typing import Any
 from uea import __version__
 from uea.core.artifact import Artifact
 from uea.core.hashing import hash_file
+from uea.reporting import sigma
 from uea.reporting.analysis import (
     CATEGORY_COLORS,
     GLOSSARY,
@@ -40,8 +42,11 @@ from uea.reporting.analysis import (
 )
 from uea.reporting.audit import AuditLog
 from uea.reporting.bookmarks import BookmarkStore
+from uea.reporting.graph import build_graph, graph_svg
+from uea.reporting.hashsets import HashSetStore
 from uea.reporting.integrity import data_fingerprint, qr_svg, write_sidecar
 from uea.reporting.intel import WorkHours, correlate, detect_anomalies, extract_iocs
+from uea.reporting.notes import CaseNotes
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 TEMPLATE_NAME = "report.html.j2"
@@ -64,6 +69,8 @@ class ReportData:
     custody: list[dict[str, Any]] = field(default_factory=list)
     bookmarks: dict[str, dict] = field(default_factory=dict)
     audit: list[dict] = field(default_factory=list)
+    conclusions: list[tuple[str, str]] = field(default_factory=list)  # (heading, text)
+    hash_sets: list[tuple[str, str, int]] = field(default_factory=list)  # (name, kind, n)
     work_hours: WorkHours = field(default_factory=WorkHours)
     filters: list[str] = field(default_factory=list)
     total_artifacts: int | None = None  # before filtering; defaults to len(artifacts)
@@ -92,6 +99,20 @@ class ReportData:
             found = classify(a)
             if found:
                 out[a.artifact_id] = found
+        return out
+
+    @property
+    def detection_sources(self) -> list[str]:
+        """What produced the flagged findings (printed in the methodology section)."""
+        out = ["built-in keyword rules mapped to MITRE ATT&CK"]
+        n = len(sigma.rules())
+        if n:
+            out.append(f"{n} Sigma rule(s)")
+        if self.hash_sets:
+            out.append("hash sets: " + ", ".join(f"{name} ({kind}, {count} hashes)"
+                                                 for name, kind, count in self.hash_sets))
+        if any(a.extra.get("yara") for a in self.artifacts):
+            out.append("YARA scan results")
         return out
 
     @property
@@ -138,10 +159,18 @@ def build_report(case: CaseInfo, artifacts: list[Artifact], db=None,
     if bookmarks is None:
         bookmarks = BookmarkStore(db).all() if db is not None else {}
     audit = AuditLog(db).entries() if db is not None else []
+    conclusions = CaseNotes(db).for_report() if db is not None else []
+    hash_sets: list[tuple[str, str, int]] = []
+    artifacts = list(artifacts)
+    if db is not None:
+        store = HashSetStore(db)
+        hash_sets = store.sets()
+        store.tag(artifacts)
     if verify_hashes:
         verify_evidence(evidence)
-    return ReportData(case=case, artifacts=list(artifacts), evidence=evidence,
+    return ReportData(case=case, artifacts=artifacts, evidence=evidence,
                       custody=custody, bookmarks=bookmarks, audit=audit,
+                      conclusions=conclusions, hash_sets=hash_sets,
                       work_hours=work_hours or WorkHours(), filters=list(filters or []),
                       total_artifacts=total_artifacts, hashes_verified=verify_hashes)
 
@@ -165,6 +194,12 @@ def _fmt_extra(extra: dict[str, Any]) -> str:
     def val(v: Any) -> str:
         return v if isinstance(v, str) else json.dumps(v, default=str, ensure_ascii=False)
     return "; ".join(f"{k}={val(v)}" for k, v in (extra or {}).items())
+
+
+def _nl2br(text: str):
+    from markupsafe import Markup, escape
+
+    return Markup("<br>").join(escape(line) for line in str(text or "").splitlines())
 
 
 def activity_svg(buckets: list[Bucket], width: int = 1020, height: int = 150) -> str:
@@ -218,6 +253,7 @@ def render_html(data: ReportData, pdf: bool = False) -> str:
     env.filters["ts"] = _fmt_ts
     env.filters["extra"] = _fmt_extra
     env.filters["cats"] = categories
+    env.filters["nl2br"] = _nl2br
 
     flags = data.flags
     notable = [(a, flags[a.artifact_id]) for a in data.artifacts if a.artifact_id in flags]
@@ -242,6 +278,7 @@ def render_html(data: ReportData, pdf: bool = False) -> str:
     anomalies = detect_anomalies(data.artifacts, data.work_hours)
     anomaly_rows = [(by_id[k], v) for k, v in anomalies.items()]
     anomaly_rows.sort(key=lambda r: r[0].timestamp)
+    graph = build_graph(data.artifacts, data.evidence, iocs)
     fingerprint = data.fingerprint
     qr = "" if pdf else qr_svg(f"UEA report {data.report_id}\nCase {data.case.case_number}\n"
                               f"Data SHA-256 {fingerprint}")
@@ -253,7 +290,8 @@ def render_html(data: ReportData, pdf: bool = False) -> str:
         busiest=busiest, glossary=GLOSSARY, tagc=CATEGORY_COLORS, host=platform.node(),
         chain=chain, tactics=TACTIC_ORDER, observed=observed, iocs=iocs, linked=linked,
         accounts_linked=accounts_linked, anomalies=anomalies, anomaly_rows=anomaly_rows,
-        fingerprint=fingerprint, qr=Markup(qr),
+        fingerprint=fingerprint, qr=Markup(qr), graph=graph,
+        graph_svg=Markup("" if pdf else graph_svg(graph)),
     )
 
 
