@@ -44,4 +44,3 @@ def qr_svg(text: str) -> str:
     except ImportError:
         return ""
     return segno.make(text, error="m").svg_inline(scale=3, dark="#0f2a44")
-    

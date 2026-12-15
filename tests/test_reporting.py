@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from uea.core.artifact import Artifact
-from uea.core.case_db import CaseDB
+from uea.core.case_db import CaseDB, EvidenceRecord
 from uea.gui.filters import TimelineFilter
 from uea.gui.sample_data import SAMPLE_CASE, populate_case_db
 from uea.reporting.bookmarks import BookmarkStore, add_demo_bookmarks
@@ -82,11 +82,10 @@ def test_hash_verification(tmp_path):
     good = hashlib.sha256(b"evidence bytes").hexdigest()
     d = CaseDB(":memory:")
     added = "2024-01-01T00:00:00+00:00"
-    d.conn.executemany("INSERT INTO evidence VALUES (?,?,?,?,?,?,?)", [
-        ("EV001", str(ev), "raw", "", "", good, added),
-        ("EV002", str(ev), "raw", "", "", "0" * 64, added),
-        ("EV003", str(tmp_path / "gone.dd"), "raw", "", "", good, added),
-    ])
+    for ev_id, path, sha in [("EV001", str(ev), good),
+                             ("EV002", str(ev), "0" * 64),
+                             ("EV003", str(tmp_path / "gone.dd"), good)]:
+        d.add_evidence(EvidenceRecord(ev_id, path, "raw", "", "", sha, added))
     data = build_report(CaseInfo(), [], db=d, verify_hashes=True)
     assert [e["verify"] for e in data.evidence] == ["verified", "mismatch", "missing"]
     html = render_html(data)

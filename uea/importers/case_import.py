@@ -7,9 +7,9 @@ chain-of-custody log. Used by the GUI (File > Import timeline) and the command l
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from pathlib import Path
 
+from uea.core.case_db import EvidenceRecord, utcnow
 from uea.core.hashing import hash_file
 from uea.importers.timeline_csv import ImportResult
 
@@ -30,11 +30,11 @@ def register_import(db, csv_path: str | Path, result: ImportResult,
     for a in result.artifacts:
         a.evidence_id = ev_id
     hashes = hash_file(csv_path, ("md5", "sha1", "sha256"))
-    db.conn.execute(
-        "INSERT OR REPLACE INTO evidence VALUES (?,?,?,?,?,?,?)",
-        (ev_id, str(csv_path), f"timeline CSV ({result.label})", hashes["md5"],
-         hashes["sha1"], hashes["sha256"], datetime.now(timezone.utc).isoformat()))
-    db.conn.commit()
+    db.add_evidence(EvidenceRecord(
+        evidence_id=ev_id, path=str(csv_path), kind=f"timeline CSV ({result.label})",
+        md5=hashes["md5"], sha1=hashes["sha1"], sha256=hashes["sha256"], added_at=utcnow(),
+        size_bytes=csv_path.stat().st_size, examiner=examiner,
+    ), replace=True)
     db.add_artifacts(result.artifacts)
     db.log_custody("Timeline imported", evidence_id=ev_id, examiner=examiner,
                    notes=f"{csv_path.name}: {result.summary()} sha256={hashes['sha256']}")

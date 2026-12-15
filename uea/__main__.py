@@ -1,5 +1,11 @@
 """Entry point: python -m uea
 
+Two interfaces share this entry point:
+
+    python -m uea <command> ...         core command line (uea/cli.py), for example
+                                        new-case, add-evidence, parse, timeline, verify.
+                                        python -m uea commands lists them all.
+
     python -m uea                       open the GUI
     python -m uea --sample              open the GUI with the fake sample case loaded
     python -m uea --case cases/x.db     open the GUI on a case database
@@ -72,8 +78,26 @@ def import_csv(case_path: str, csv_path: str, evidence_id: str | None) -> int:
     return 0
 
 
+def _cli_commands() -> set[str]:
+    from uea.cli import build_parser
+
+    sub = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    return set(sub.choices)
+
+
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="uea", description="Unified Evidence Analyzer")
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "commands":
+        from uea.cli import main as cli_main
+        return cli_main(["--help"])
+    if argv and (argv[0] in _cli_commands() or argv[0] == "--version"):
+        from uea.cli import main as cli_main
+        return cli_main(argv)
+
+    p = argparse.ArgumentParser(
+        prog="uea", description="Unified Evidence Analyzer",
+        epilog="Case commands (new-case, add-evidence, parse, timeline, verify, ...): "
+               "run 'python -m uea commands' to list them.")
     p.add_argument("--case", help="open this case database")
     p.add_argument("--sample", action="store_true", help="load the fake sample case")
     p.add_argument("--sample-report", metavar="PATH",
