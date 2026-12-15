@@ -213,8 +213,15 @@ class TimelineProxy(QSortFilterProxyModel):
         return self._filter
 
     def set_filter(self, f: TimelineFilter) -> None:
-        self._filter = f
-        self.invalidateFilter()
+        # Qt 6.10+ replaces invalidateFilter() with begin/endFilterChange();
+        # keep the old call for team members on an older PySide6.
+        if hasattr(self, "beginFilterChange") and hasattr(self, "endFilterChange"):
+            self.beginFilterChange()
+            self._filter = f
+            self.endFilterChange()
+        else:
+            self._filter = f
+            self.invalidateFilter()
 
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:
         if self._filter.is_empty:
