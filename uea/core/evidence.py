@@ -494,6 +494,9 @@ class DiskImageEvidence(Evidence):
         self.sector_size = 512
         self._fs: dict[str, object] = {}  # mount prefix -> FS_Info
         self.partition_table = None
+        # Every parser walks the whole image; on a large disk one walk takes about a
+        # minute, so the first full walk is kept in memory and reused.
+        self._walk_cache: list[FileEntry] | None = None
         self._load_filesystems()
 
     def _load_filesystems(self) -> None:
@@ -582,6 +585,19 @@ class DiskImageEvidence(Evidence):
 
     def walk(self, root: str = "/") -> Iterator[FileEntry]:
         root = _norm(root)
+        if self._walk_cache is None and root == "/":
+            self._walk_cache = list(self._walk_uncached("/"))
+        if self._walk_cache is not None:
+            if root == "/":
+                yield from self._walk_cache
+            else:
+                # NTFS and FAT look paths up without case, so the filter does too.
+                prefix = root.rstrip("/").lower() + "/"
+                yield from (e for e in self._walk_cache if e.path.lower().startswith(prefix))
+            return
+        yield from self._walk_uncached(root)
+
+    def _walk_uncached(self, root: str) -> Iterator[FileEntry]:
         if root == "/" and "/" not in self._fs:
             for mount, fs in self._fs.items():
                 yield FileEntry(path=mount, is_dir=True)
@@ -687,11 +703,17 @@ def guess_platform(ev: Evidence) -> str:
     markers = [
         ("windows", ("/windows/system32",)),
         ("macos", ("/system/library/coreservices", "/library/preferences/systemconfiguration")),
-        ("android", ("/data/data", "/data/system/packages.xml", "/apps")),
-        ("linux", ("/etc/os-release", "/etc/passwd")),
+        ("android", ("/data/data", "/data/system/packages.xml")),
+        ("linux", ("/etc/os-release", "/etc/passwd", "/etc/crontab", "/var/log/syslog",
+                   "/var/log/auth.log", "/var/log/messages", "/var/log/secure",
+                   "/var/log/wtmp")),
     ]
     paths = [e.path.lower() for e in ev.walk()]
     for platform, needles in markers:
         if any(p.endswith(n) for p in paths for n in needles):
             return platform
+    # An Android backup (.ab) holds apps/<package>/... at its top level. Only the top level
+    # counts: Linux and macOS systems have many folders called "apps" deeper down.
+    if any(p == "/apps" or p.startswith("/apps/") for p in paths):
+        return "android"
     return "unknown"

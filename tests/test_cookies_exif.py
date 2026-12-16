@@ -186,6 +186,7 @@ def test_exif_with_offset_and_gps(tmp_path):
     a = arts[0]
     assert a.timestamp == T1  # 15:00 +05:00 = 10:00 UTC
     assert a.source is SourcePlatform.ANDROID
+    assert a.artifact_type is ArtifactType.PHOTO_EXIF
     assert a.extra["latitude"] == 24.86 and a.extra["longitude"] == 67.01
     assert a.extra["altitude_m"] == 10.5
     assert a.extra["timezone_assumed"] is None

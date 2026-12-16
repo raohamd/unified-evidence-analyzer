@@ -201,6 +201,16 @@ class CaseDB:
         self.conn.commit()
         return cur.lastrowid
 
+    def mark_interrupted_runs(self, evidence_id: str) -> int:
+        """Runs still "running" from an earlier session were stopped (Ctrl+C, closed window)."""
+        cur = self.conn.execute(
+            "UPDATE parser_runs SET status='interrupted', finished_at=?,"
+            " error='stopped before it finished' WHERE evidence_id=? AND status='running'",
+            (utcnow(), evidence_id),
+        )
+        self.conn.commit()
+        return cur.rowcount
+
     def finish_parser_run(self, run_id: int, status: str, count: int = 0,
                           error: str | None = None, warnings: list[str] | None = None) -> None:
         self.conn.execute(
@@ -219,11 +229,13 @@ class CaseDB:
         return out
 
     def parser_issues(self) -> list[dict]:
-        """The latest run of each parser on each evidence item, where it failed or warned."""
+        """The latest run of each parser on each evidence item, where it failed, was
+        stopped before it finished, or warned."""
         latest: dict[tuple[str, str], dict] = {}
         for r in self.parser_runs():
             latest[(r["evidence_id"], r["parser"])] = r
-        return [r for r in latest.values() if r["status"] == "error" or r["warnings"]]
+        bad = ("error", "interrupted")
+        return [r for r in latest.values() if r["status"] in bad or r["warnings"]]
 
     # ------------------------------------------------------------------ artifacts
     def add_artifacts(self, artifacts: Iterable[Artifact]) -> int:

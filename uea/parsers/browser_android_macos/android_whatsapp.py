@@ -11,9 +11,8 @@ without the key file, so they are skipped. Supports both schemas:
 
 Timestamps are Unix milliseconds, converted to UTC.
 
-Note: ``ArtifactType`` has no instant-messaging value yet, so messages use
-``ArtifactType.OTHER`` with ``extra["message_kind"] == "whatsapp"``. If the team adds an
-``INSTANT_MESSAGE`` type, change ``_TYPE`` below.
+Messages have the type ``ArtifactType.INSTANT_MESSAGE``, with
+``extra["message_kind"] == "whatsapp"``.
 """
 
 from __future__ import annotations

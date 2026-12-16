@@ -151,6 +151,7 @@ class Case:
         examiner = examiner or self.examiner
         selected = [p for p in self.parsers()
                     if not only or p.module in only or p.module.rsplit(".", 1)[-1] in only]
+        self.db.mark_interrupted_runs(evidence_id)
         self.db.log_custody("Parsing started", evidence_id, examiner,
                             f"{len(selected)} parser(s), read-only access")
         results = []

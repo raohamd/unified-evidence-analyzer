@@ -71,3 +71,17 @@ def test_disk_image_partitions_and_files(samples):
         deleted = [e for e in ev.walk() if e.deleted]
         assert [e.path for e in deleted] == ["/home/alice/secret_plan.txt"]
         assert guess_platform(ev) == "linux"
+
+
+def test_disk_image_walk_is_cached_and_subtrees_match(samples):
+    if not samples["has_image"]:
+        pytest.skip("mkfs.ext4/debugfs not available")
+    with open_evidence(samples["dir"] / "linux_disk.img") as ev:
+        fresh = [e.path for e in ev.walk("/home")]
+        first = [e.path for e in ev.walk()]
+        calls = []
+        ev._walk_uncached = lambda root: calls.append(root) or iter(())
+        assert [e.path for e in ev.walk()] == first
+        assert [e.path for e in ev.walk("/home")] == fresh
+        assert [e.path for e in ev.walk("/HOME")] == fresh
+        assert calls == []
