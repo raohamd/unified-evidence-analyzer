@@ -116,3 +116,15 @@ def test_report_lists_parser_problems(case, monkeypatch):
     assert data.parser_issues[0]["parser"] == "t.warn"
     html = render_html(data)
     assert "Parser problems" in html and "damaged hive" in html
+
+
+def test_run_left_running_is_marked_interrupted(case, monkeypatch):
+    # a run that was stopped (Ctrl+C) stays "running" until the next parse of that evidence
+    case.db.start_parser_run("EV001", "t.stopped")
+    monkeypatch.setattr(case, "parsers", lambda: [ParserInfo("t.ok", "OK",
+                                                             lambda ev, eid: [])])
+    case.run_parsers("EV001")
+    runs = {r["parser"]: r for r in case.db.parser_runs()}
+    assert runs["t.stopped"]["status"] == "interrupted"
+    assert runs["t.ok"]["status"] == "ok"
+    assert [r["parser"] for r in case.db.parser_issues()] == ["t.stopped"]

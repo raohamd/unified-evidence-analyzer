@@ -110,12 +110,15 @@ def iter_evidence_files(evidence, match) -> Iterator[tuple[str, Path]]:
     """
     # 1. Future core API: evidence.walk() -> paths, evidence.open_file(path) -> bytes/file
     if is_image_api(evidence):
-        for entry in evidence.walk():
-            ep = _norm(str(entry))
+        entries = [(_norm(str(e)), e) for e in evidence.walk()]
+        # Sidecars are looked up in this set: asking a disk image for a missing file
+        # scans its folder, which made the photo parser take minutes on big images.
+        present = {ep for ep, _ in entries}
+        for ep, entry in entries:
             if getattr(entry, "is_dir", False) or not match(ep):
                 continue
             try:
-                with _materialise(evidence, ep, entry) as local:
+                with _materialise(evidence, ep, entry, present) as local:
                     yield ep, local
             except OSError as exc:
                 log.warning("could not read %s: %s", ep, exc)
@@ -138,16 +141,22 @@ def iter_evidence_files(evidence, match) -> Iterator[tuple[str, Path]]:
 
 
 @contextmanager
-def _materialise(evidence, ep: str, entry=None) -> Iterator[Path]:
+def _materialise(evidence, ep: str, entry=None, present: set[str] | None = None
+                 ) -> Iterator[Path]:
     """Write a file (and SQLite sidecars, if present) from an image into a temp folder."""
     tmp = Path(tempfile.mkdtemp(prefix="uea_"))
     try:
         local = tmp / PurePosixPath(ep).name
-        if getattr(entry, "deleted", False):  # a deleted file is read by inode, not by path
+        if getattr(entry, "deleted", False) or (
+                entry is not None and getattr(evidence, "kind", None) in ("raw", "e01")):
+            # Disk images are read by inode: a path lookup scans every folder on the way,
+            # which is slow on big images, and a deleted file can only be read this way.
             _write(evidence.read_entry(entry), local)
         else:
             _write(evidence.open_file(ep), local)
         for suffix in _SIDECARS:
+            if present is not None and ep + suffix not in present:
+                continue
             try:
                 _write(evidence.open_file(ep + suffix), Path(str(local) + suffix))
             except Exception:  # sidecar missing: normal
