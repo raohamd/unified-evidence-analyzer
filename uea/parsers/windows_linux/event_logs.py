@@ -189,6 +189,24 @@ def _wanted_file(name: str) -> bool:
                              "terminalservices-", "windows defender%4operational"))
 
 
+def header_ok(header) -> bool:
+    """Sanity-check an EVTX file header.
+
+    python-evtx's ``FileHeader.verify()`` only accepts format version 3.1, but Windows 10
+    and 11 write 3.2, so it called every modern log damaged. Here we check the same things
+    (magic, major version 3, 4 KiB header, CRC32 of the first 0x78 bytes) and accept
+    minor version 1 or 2.
+    """
+    try:
+        return bool(header.check_magic()
+                    and header.major_version() == 3
+                    and header.minor_version() in (1, 2)
+                    and header.header_chunk_size() == 0x1000
+                    and header.checksum() == header.calculate_checksum())
+    except Exception:  # noqa: BLE001 - a header too short to read is damaged
+        return False
+
+
 def evtx_files(evidence: Evidence) -> list:
     """Event logs to read: the useful ones in winevt/Logs, plus any .evtx file elsewhere
     (for example a folder of exported logs), whatever its name."""
@@ -216,7 +234,7 @@ def parse(evidence: Evidence, evidence_id: str) -> list[Artifact]:
                 continue
             digest = hash_bytes(data)
             with evidence.temp_copy(entry.path) as real, Evtx(str(real)) as evtx_log:
-                if not evtx_log.get_file_header().verify():
+                if not header_ok(evtx_log.get_file_header()):
                     log.warning("EVTX parser: %s has a damaged header, reading what is left",
                                 entry.path)
                 for record in evtx_log.records():

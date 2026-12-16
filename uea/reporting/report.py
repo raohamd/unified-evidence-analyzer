@@ -27,7 +27,7 @@ from typing import Any
 
 from uea import __version__
 from uea.core.artifact import Artifact
-from uea.core.hashing import hash_file
+from uea.core.hashing import hash_evidence
 from uea.reporting import sigma
 from uea.reporting.analysis import (
     CATEGORY_COLORS,
@@ -137,17 +137,20 @@ def load_case_tables(db) -> tuple[list[dict], list[dict]]:
 
 
 def verify_evidence(evidence: list[dict]) -> None:
-    """Re-hash each evidence file and store the result in e["verify"].
+    """Re-hash each evidence item and store the result in e["verify"].
 
-    "verified": SHA-256 matches the intake hash; "mismatch": it does not;
-    "missing": the file can't be found from this computer.
+    Uses the same hashing as ``uea verify`` (``hash_evidence``), so folders, split E01 sets
+    and single files are all checked. "verified": SHA-256 matches the intake hash;
+    "mismatch": it does not; "missing": the evidence can't be found from this computer
+    (or no intake hash was recorded, as for imported CSV timelines).
     """
     for e in evidence:
-        p = Path(e.get("path") or "")
-        if not p.is_file():
+        raw = e.get("path") or ""
+        p = Path(raw)
+        if not raw or not e.get("sha256") or not p.exists():
             e["verify"], e["verify_hash"] = "missing", None
             continue
-        now = hash_file(p, ("sha256",))["sha256"]
+        now = hash_evidence(p, ("sha256",))["sha256"]
         e["verify_hash"] = now
         e["verify"] = "verified" if now == (e.get("sha256") or "").lower() else "mismatch"
 

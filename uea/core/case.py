@@ -26,6 +26,17 @@ class CaseError(Exception):
     pass
 
 
+class DuplicateEvidenceError(CaseError):
+    """The evidence has the same SHA-256 as an item already in the case."""
+
+    def __init__(self, path: Path, existing: EvidenceRecord):
+        self.existing = existing
+        super().__init__(
+            f"{path} has the same SHA-256 as {existing.evidence_id} ({existing.path}); "
+            "adding it again would show every artifact twice. "
+            "Use --allow-duplicate if you really mean to add it.")
+
+
 class Case:
     def __init__(self, folder: Path, db: CaseDB):
         self.folder = folder
@@ -74,8 +85,13 @@ class Case:
     # ------------------------------------------------------------------ evidence
     def add_evidence(self, path: str | Path, label: str | None = None,
                      examiner: str | None = None,
-                     progress: Callable[[int], None] | None = None) -> EvidenceRecord:
-        """Register evidence: detect its type, check it opens, hash it, log custody."""
+                     progress: Callable[[int], None] | None = None,
+                     allow_duplicate: bool = False) -> EvidenceRecord:
+        """Register evidence: detect its type, check it opens, hash it, log custody.
+
+        Raises ``DuplicateEvidenceError`` if the same evidence (same SHA-256) is already in
+        the case, unless ``allow_duplicate`` is true.
+        """
         path = Path(path).resolve()
         examiner = examiner or self.examiner
         kind = detect_kind(path)
@@ -83,6 +99,9 @@ class Case:
             pass
         size = sum(p.stat().st_size for p in evidence_files(path))
         hashes = hash_evidence(path, progress=progress)
+        same = self.db.find_by_sha256(hashes["sha256"])
+        if same and not allow_duplicate:
+            raise DuplicateEvidenceError(path, same[0])
         rec = EvidenceRecord(
             evidence_id=self.db.next_evidence_id(), path=str(path), kind=kind,
             md5=hashes["md5"], sha1=hashes["sha1"], sha256=hashes["sha256"],
@@ -93,6 +112,9 @@ class Case:
                             f"{kind} {path.name} ({size} bytes)")
         self.db.log_custody("Hashes recorded", rec.evidence_id, examiner,
                             f"SHA-256 {rec.sha256}")
+        if same:
+            self.db.log_custody("Duplicate evidence added", rec.evidence_id, examiner,
+                                "same SHA-256 as " + ", ".join(e.evidence_id for e in same))
         return rec
 
     def open_evidence(self, evidence_id: str) -> Evidence:

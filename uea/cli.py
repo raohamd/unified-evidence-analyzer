@@ -12,6 +12,7 @@
     python -m uea verify-image evidence/laptop.E01
     python -m uea custody cases/CASE-001
     python -m uea export cases/CASE-001 --format csv -o timeline.csv
+    python -m uea report cases/CASE-001 -o reports/case.html     (.html, .docx or .pdf)
 
 The GUI (Ali) calls the same ``uea.core.case.Case`` API, so both behave identically.
 """
@@ -25,7 +26,8 @@ import sys
 from datetime import datetime, timezone
 
 from uea import __version__
-from uea.core.case import Case, CaseError
+from uea.core.artifact import ArtifactType, SourcePlatform
+from uea.core.case import Case, CaseError, DuplicateEvidenceError
 from uea.core.evidence import EvidenceError, open_evidence
 from uea.core.runner import discover_parsers
 
@@ -97,8 +99,18 @@ def short_ts(iso: str) -> str:
 
 
 def parse_dt(s: str) -> datetime:
-    d = datetime.fromisoformat(s)
+    """argparse type for --from/--to: ISO date or date-time, UTC if no zone is given."""
+    try:
+        d = datetime.fromisoformat(s.strip())
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"'{s}' is not a date/time; use ISO format, for example 2026-12-09, "
+            "2026-12-09T21:00 or 2026-12-09T21:00+05:00") from None
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+SOURCES = [p.value for p in SourcePlatform]
+TYPES = [t.value for t in ArtifactType]
 
 
 # ---------------------------------------------------------------- commands
@@ -147,7 +159,13 @@ def cmd_inspect(a):
 def cmd_add_evidence(a):
     with Case.open(a.case) as case:
         print(f"Adding {a.path} ...")
-        rec = case.add_evidence(a.path, label=a.label, examiner=a.examiner)
+        try:
+            rec = case.add_evidence(a.path, label=a.label, examiner=a.examiner,
+                                    allow_duplicate=a.allow_duplicate)
+        except DuplicateEvidenceError as e:
+            print(bad("Not added: duplicate evidence"), file=sys.stderr)
+            print(f"  {e}", file=sys.stderr)
+            return 2
         print(ok(f"Evidence {rec.evidence_id} added") + f"  ({rec.kind}, {human(rec.size_bytes)})")
         print(f"  MD5     {rec.md5}\n  SHA-1   {rec.sha1}\n  SHA-256 {rec.sha256}")
 
@@ -223,11 +241,29 @@ def cmd_parse(a):
         print(ok(f"\nCase now holds {case.db.count_artifacts()} artifacts"))
 
 
+def _filters(case, a) -> dict:
+    """Timeline filters from the command line (shared by timeline, export and report)."""
+    if a.evidence:
+        known = [e.evidence_id for e in case.db.list_evidence()]
+        if a.evidence not in known:
+            raise CaseError(f"no evidence {a.evidence} in this case "
+                            f"(have: {', '.join(known) or 'none'})")
+    return dict(source=a.source, artifact_type=a.type, evidence_id=a.evidence,
+                start=a.start, end=a.end, search=a.search)
+
+
+def _describe_filters(a) -> list[str]:
+    out = []
+    for label, value in (("Platform", a.source), ("Type", a.type), ("Evidence", a.evidence),
+                         ("From", a.start and a.start.isoformat()),
+                         ("To", a.end and a.end.isoformat()), ("Search", a.search)):
+        if value:
+            out.append(f"{label}: {value}")
+    return out
+
+
 def _filtered(case, a):
-    return case.db.timeline(source=a.source, artifact_type=a.type, evidence_id=a.evidence,
-                            start=parse_dt(a.start) if a.start else None,
-                            end=parse_dt(a.end) if a.end else None, search=a.search,
-                            limit=getattr(a, "limit", None))
+    return case.db.timeline(**_filters(case, a), limit=getattr(a, "limit", None) or None)
 
 
 def cmd_timeline(a):
@@ -237,7 +273,12 @@ def cmd_timeline(a):
                  x.artifact_type.value, x.timestamp_desc or "", x.description] for x in items]
         table(rows, ["timestamp (UTC)", "ev", "platform", "type", "meaning", "description"],
               max_width=48)
-        print(dim(f"{len(items)} event(s) shown"))
+        total = case.db.count_artifacts(**_filters(case, a))
+        if len(items) < total:
+            print(warn(f"{len(items)} of {total} event(s) shown (cut at --limit {a.limit}); "
+                       "use --limit 0 to show all, or narrow with --from/--to"))
+        else:
+            print(dim(f"{len(items)} event(s) shown"))
 
 
 def cmd_stats(a):
@@ -277,6 +318,53 @@ def cmd_export(a):
         print(ok(f"Exported {n} artifacts") + f" to {a.output}")
 
 
+REPORT_FORMATS = (".html", ".htm", ".docx", ".pdf")
+
+
+def cmd_report(a):
+    from uea.reporting.report import CaseInfo, build_report, write_html, write_pdf
+
+    ext = os.path.splitext(a.output)[1].lower()
+    if ext not in REPORT_FORMATS:
+        raise CaseError(f"report must end in .html, .docx or .pdf (got '{a.output}')")
+    with Case.open(a.case) as case:
+        info = case.info
+        case_info = CaseInfo(case_number=info.get("case_number", ""),
+                             case_name=info.get("name", ""),
+                             examiner=a.examiner or info.get("examiner", ""),
+                             organisation=a.organisation or "",
+                             notes=info.get("description", ""))
+        items = _filtered(case, a)
+        filters = _describe_filters(a)
+        print(f"Building report from {len(items)} artifact(s)"
+              + (f" ({'; '.join(filters)})" if filters else "")
+              + ("" if a.no_verify else ", re-hashing evidence") + " ...")
+        data = build_report(case_info, items, db=case.db, filters=filters,
+                            total_artifacts=case.db.count_artifacts(),
+                            verify_hashes=not a.no_verify)
+        if ext == ".pdf":
+            sha = write_pdf(data, a.output)
+        elif ext == ".docx":
+            from uea.reporting.docx_report import write_docx
+            sha = write_docx(data, a.output)
+        else:
+            sha = write_html(data, a.output)
+        case.db.log_custody(f"Report written ({ext[1:].upper()})", None,
+                            a.examiner or case.examiner,
+                            f"{len(items)} artifacts -> {a.output} sha256={sha}")
+        print(ok("Report written") + f" to {a.output}\n  SHA-256 {sha} "
+              + dim(f"(also in {a.output}.sha256)"))
+        failed = 0
+        for e in data.evidence:
+            state = e.get("verify")
+            if state == "mismatch":
+                failed += 1
+                print(bad(f"  {e['evidence_id']}  hash MISMATCH"))
+            elif state == "missing":
+                print(warn(f"  {e['evidence_id']}  not re-verified (evidence not found)"))
+        return 1 if failed else 0
+
+
 # ---------------------------------------------------------------- argument parser
 
 def build_parser() -> argparse.ArgumentParser:
@@ -307,6 +395,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("path")
     s.add_argument("--label")
     s.add_argument("--examiner")
+    s.add_argument("--allow-duplicate", action="store_true",
+                   help="add it even if the same evidence (same SHA-256) is already in the case")
     s.set_defaults(func=cmd_add_evidence)
 
     s = sub.add_parser("evidence", help="list evidence in a case")
@@ -334,20 +424,34 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_parse)
 
     for name, func, helptext in (("timeline", cmd_timeline, "show the unified timeline"),
-                                 ("export", cmd_export, "export the timeline to CSV/JSON")):
+                                 ("export", cmd_export, "export the timeline to CSV/JSON"),
+                                 ("report", cmd_report,
+                                  "write an HTML, Word or PDF report for the case")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("case")
-        s.add_argument("--source", help="windows, linux, macos, android, browser, unknown")
-        s.add_argument("--type", help="artifact type, e.g. file_system, prefetch")
+        s.add_argument("--source", choices=SOURCES, metavar="PLATFORM",
+                       help=", ".join(SOURCES))
+        s.add_argument("--type", choices=TYPES, metavar="TYPE",
+                       help="artifact type: " + ", ".join(TYPES))
         s.add_argument("--evidence", help="evidence id, e.g. EV001")
-        s.add_argument("--from", dest="start", help="ISO date/time (UTC if no zone)")
-        s.add_argument("--to", dest="end", help="ISO date/time (UTC if no zone)")
+        s.add_argument("--from", dest="start", type=parse_dt,
+                       help="ISO date/time (UTC if no zone)")
+        s.add_argument("--to", dest="end", type=parse_dt, help="ISO date/time (UTC if no zone)")
         s.add_argument("--search", help="text in description, path or user")
         if name == "timeline":
-            s.add_argument("--limit", type=int, default=50)
-        else:
+            s.add_argument("--limit", type=int, default=50,
+                           help="rows to show (default 50, 0 = all)")
+        elif name == "export":
             s.add_argument("--format", choices=["csv", "json"], default="csv")
             s.add_argument("-o", "--output", required=True)
+        else:
+            s.add_argument("-o", "--output", required=True,
+                           help="report file: .html, .docx or .pdf (a .sha256 file is "
+                                "written next to it)")
+            s.add_argument("--examiner", help="examiner name (default: the case examiner)")
+            s.add_argument("--organisation", help="organisation shown on the report")
+            s.add_argument("--no-verify", action="store_true",
+                           help="do not re-hash the evidence for the report")
         s.set_defaults(func=func)
 
     s = sub.add_parser("stats", help="artifact counts per evidence, platform and type")
