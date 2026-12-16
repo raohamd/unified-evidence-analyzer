@@ -512,6 +512,18 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _evidence_hashed(self, path: str, hashes: dict) -> None:
+        same = self.db.find_by_sha256(hashes["sha256"])
+        if same:
+            answer = QMessageBox.question(
+                self, "Duplicate evidence",
+                f"{Path(path).name} has the same SHA-256 as {same[0].evidence_id} "
+                f"({same[0].path}).\n\nAdding it again will show every artifact twice. "
+                "Add it anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                self._log("Duplicate evidence not added", f"{path} = {same[0].evidence_id}")
+                return
         ev_id = self.db.next_evidence_id()
         self.db.add_evidence(EvidenceRecord(
             evidence_id=ev_id, path=path, kind=detect_kind(path), md5=hashes["md5"],

@@ -167,6 +167,14 @@ class CaseDB:
         return [EvidenceRecord(**dict(r))
                 for r in self.conn.execute("SELECT * FROM evidence ORDER BY evidence_id")]
 
+    def find_by_sha256(self, sha256: str | None) -> list[EvidenceRecord]:
+        """Evidence already in the case with this SHA-256 (used to catch duplicates)."""
+        if not sha256:
+            return []
+        return [EvidenceRecord(**dict(r)) for r in self.conn.execute(
+            "SELECT * FROM evidence WHERE lower(sha256) = ? ORDER BY evidence_id",
+            (sha256.lower(),))]
+
     # ------------------------------------------------------------------ chain of custody
     def log_custody(self, action: str, evidence_id: str | None = None,
                     examiner: str | None = None, notes: str | None = None) -> None:

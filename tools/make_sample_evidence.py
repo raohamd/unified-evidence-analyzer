@@ -5,7 +5,7 @@
 Creates (all fake data for an invented "data exfiltration" scenario, 20-22 Nov 2026):
 
     windows_c_drive/       logical folder copy of a Windows C: drive (Chrome history, prefetch)
-    macos_collection.zip   zip of macOS preference plists
+    macos_collection.zip   zip of macOS plists: user account, Wi-Fi, Bluetooth, LaunchAgent
     android_backup.ab      'adb backup' file with an SMS database
     usb_stick.dd           raw disk image: MBR partition table + FAT16 file system,
                            including one deleted file (works on every OS)
@@ -97,8 +97,62 @@ def make_windows(root: Path) -> None:
 
 
 # ------------------------------------------------------------------ macOS zip
+def _naive(when: datetime) -> datetime:
+    """plistlib stores dates as naive UTC."""
+    return when.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def make_macos(path: Path) -> None:
+    """macOS collection with the plists the macOS parser reads (macos_plist.py).
+
+    Gives user-account, Wi-Fi, Bluetooth and LaunchAgent (persistence) artifacts, plus a
+    plain file for the file-system timeline.
+    """
+    policy = plistlib.dumps({
+        "creationTime": utc(2026, 3, 2, 10, 15).timestamp(),
+        "passwordLastSetTime": utc(2026, 11, 20, 22, 40).timestamp(),
+        "failedLoginTimestamp": utc(2026, 11, 21, 18, 5).timestamp(),
+        "failedLoginCount": 2,
+    }, fmt=plistlib.FMT_BINARY)
+    user = {
+        "name": ["carol"], "realname": ["Carol Diaz"], "uid": ["501"],
+        "home": ["/Users/carol"], "shell": ["/bin/zsh"], "accountPolicyData": [policy],
+    }
+    wifi = {
+        "wifi.network.ssid.Office-5G": {
+            "SSID": b"Office-5G", "SupportedSecurityTypes": "WPA2 Personal",
+            "AddedAt": _naive(utc(2026, 3, 2, 10, 30)),
+            "JoinedByUserAt": _naive(utc(2026, 11, 20, 8, 55)),
+        },
+        "wifi.network.ssid.CoffeeShop_Free": {
+            "SSID": b"CoffeeShop_Free", "SupportedSecurityTypes": "Open",
+            "AddedAt": _naive(utc(2026, 11, 21, 18, 2)),
+            "JoinedByUserAt": _naive(utc(2026, 11, 21, 18, 2)),
+        },
+    }
+    bluetooth = {
+        "PairedDevices": ["a4-83-e7-12-34-56"],
+        "DeviceCache": {
+            "a4-83-e7-12-34-56": {"Name": "Bob's iPhone", "VendorID": 76,
+                                  "LastNameUpdate": _naive(utc(2026, 11, 21, 18, 12))},
+            "00-1a-7d-da-71-13": {"Name": "Conference Speaker",
+                                  "LastInquiryUpdate": _naive(utc(2026, 11, 19, 14, 0))},
+        },
+    }
+    agent = {
+        "Label": "com.apple.updatehelper",
+        "ProgramArguments": ["/Users/carol/.cache/sync.sh", "--quiet"],
+        "RunAtLoad": True, "KeepAlive": True,
+    }
     files = {
+        "private/var/db/dslocal/nodes/Default/users/carol.plist": (
+            plistlib.dumps(user), utc(2026, 11, 21, 18, 5)),
+        "Library/Preferences/com.apple.wifi.known-networks.plist": (
+            plistlib.dumps(wifi, fmt=plistlib.FMT_BINARY), utc(2026, 11, 21, 18, 2)),
+        "Library/Preferences/com.apple.Bluetooth.plist": (
+            plistlib.dumps(bluetooth, fmt=plistlib.FMT_BINARY), utc(2026, 11, 21, 18, 12)),
+        "Users/carol/Library/LaunchAgents/com.apple.updatehelper.plist": (
+            plistlib.dumps(agent), utc(2026, 11, 21, 18, 25)),
         "Library/Preferences/SystemConfiguration/preferences.plist": (
             plistlib.dumps({"System": {"System": {"ComputerName": "Carols-MacBook"}}}),
             utc(2026, 10, 1, 9)),

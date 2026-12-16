@@ -146,11 +146,14 @@ python -m uea new-case cases/DEMO --name "Demo case" --examiner Hamd
 python -m uea inspect evidence/usb_stick.E01      # partitions + files, without adding it
 python -m uea verify-image evidence/usb_stick.E01 # check an E01 against its stored hashes
 python -m uea add-evidence cases/DEMO evidence/usb_stick.E01 --label "USB stick"
+                                                  # refuses evidence already in the case
+                                                  # (same SHA-256) unless --allow-duplicate
 python -m uea parse cases/DEMO --all              # run every parser, store artifacts
-python -m uea timeline cases/DEMO --from 2026-11-21 --limit 30
+python -m uea timeline cases/DEMO --from 2026-11-21 --limit 30   # --limit 0 = all rows
 python -m uea verify cases/DEMO                   # re-hash, prove evidence unchanged
 python -m uea custody cases/DEMO                  # chain-of-custody log
 python -m uea export cases/DEMO --format csv -o timeline.csv
+python -m uea report cases/DEMO -o reports/demo.html   # or .docx / .pdf; same filters as timeline
 ```
 
 `python -m uea commands` lists every command. `python -m uea` on its own opens the GUI, and
