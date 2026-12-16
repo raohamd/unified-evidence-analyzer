@@ -687,7 +687,7 @@ def guess_platform(ev: Evidence) -> str:
     markers = [
         ("windows", ("/windows/system32",)),
         ("macos", ("/system/library/coreservices", "/library/preferences/systemconfiguration")),
-        ("android", ("/data/data", "/data/system/packages.xml", "/apps")),
+        ("android", ("/data/data", "/data/system/packages.xml")),
         ("linux", ("/etc/os-release", "/etc/passwd", "/etc/crontab", "/var/log/syslog",
                    "/var/log/auth.log", "/var/log/messages", "/var/log/secure",
                    "/var/log/wtmp")),
@@ -696,4 +696,8 @@ def guess_platform(ev: Evidence) -> str:
     for platform, needles in markers:
         if any(p.endswith(n) for p in paths for n in needles):
             return platform
+    # An Android backup (.ab) holds apps/<package>/... at its top level. Only the top level
+    # counts: Linux and macOS systems have many folders called "apps" deeper down.
+    if any(p == "/apps" or p.startswith("/apps/") for p in paths):
+        return "android"
     return "unknown"

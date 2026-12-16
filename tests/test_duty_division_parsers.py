@@ -103,6 +103,8 @@ def test_linux_accounts(tmp_path):
         "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
         "bilal:x:1000:1000:Bilal,,,:/home/bilal:/bin/bash\n"
         "backup2:x:1001:1001::/home/backup2:/bin/sh\n"
+        "ubuntu:x:999:999:Live session user,,,:/home/ubuntu:/bin/bash\n"
+        "sshd:x:110:65534::/var/run/sshd:/bin/bash\n"
         "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n")
     (etc / "shadow").write_text(
         "root:!:20400:0:99999:7:::\n"
@@ -115,14 +117,15 @@ def test_linux_accounts(tmp_path):
     with open_evidence(tmp_path) as ev:
         arts = linux_accounts.parse(ev, "EV002")
     users = {a.user for a in arts}
-    assert users == {"root", "bilal", "backup2"}  # system accounts are left out
+    # system accounts are left out; the live-session user (UID 999, /home/ubuntu) is kept
+    assert users == {"root", "bilal", "backup2", "ubuntu"}
     changed = {a.user: a for a in arts if a.timestamp_desc == "Password Last Changed"}
     assert changed["bilal"].timestamp == datetime(2025, 12, 9, tzinfo=UTC)
     assert changed["bilal"].extra["admin"] is True and "sudo" in changed["bilal"].extra["groups"]
     assert changed["root"].extra["password"] == "locked"
     assert changed["backup2"].extra["password"] == "empty"
     listed = [a for a in arts if a.timestamp_desc == "passwd File Modified"]
-    assert len(listed) == 3 and all(a.timestamp == T2 for a in listed)
+    assert len(listed) == 4 and all(a.timestamp == T2 for a in listed)
     assert all(a.artifact_type is ArtifactType.USER_ACCOUNT for a in arts)
     assert not any("$6$" in str(a.extra) for a in arts)  # hashes are never copied
 
@@ -304,4 +307,14 @@ def test_linux_logs_archive_is_recognised_as_linux(tmp_path):
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(tmp_path / "src" / "var", arcname="var")
     with open_evidence(archive) as ev:
+        assert guess_platform(ev) == "linux"
+
+
+def test_linux_system_with_apps_folder_is_not_android(tmp_path):
+    from uea.core.evidence import guess_platform
+
+    (tmp_path / "usr" / "share" / "gnome" / "apps").mkdir(parents=True)
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc" / "passwd").write_text("root:x:0:0:root:/root:/bin/bash\n")
+    with open_evidence(tmp_path) as ev:
         assert guess_platform(ev) == "linux"

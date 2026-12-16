@@ -1,6 +1,7 @@
 """Linux user accounts: /etc/passwd, /etc/shadow and /etc/group.
 
-For every login account (UID 0, or UID 1000 and above with a login shell) it records:
+For every login account (a login shell, and UID 0, UID 1000 and above, or a home folder under
+/home) it records:
 
   * "Password Last Changed" from the third field of /etc/shadow (days since 1 Jan 1970).
     For an account that was never changed after it was made, this is when it was created.
@@ -9,7 +10,8 @@ For every login account (UID 0, or UID 1000 and above with a login shell) it rec
 
 Groups (and whether the account can use sudo: groups sudo, wheel or admin) go in ``extra``.
 Password hashes are never copied: only whether a password is set, empty or locked.
-System accounts (UID 1 to 999, or a nologin shell) are left out to keep the timeline readable.
+System accounts (a nologin shell, or UID 1 to 999 without a home under /home) are left out to
+keep the timeline readable.
 """
 
 from __future__ import annotations
@@ -74,7 +76,9 @@ def parse_group(text: str) -> dict[str, list[str]]:
 def is_login_account(acc: dict) -> bool:
     if any(acc["shell"].endswith(s) for s in NOLOGIN):
         return False
-    return acc["uid"] == 0 or acc["uid"] >= 1000 and acc["uid"] != 65534
+    if acc["uid"] == 0 or acc["home"].startswith("/home/"):
+        return True  # e.g. the Ubuntu live-session user "ubuntu" has UID 999
+    return acc["uid"] >= 1000 and acc["uid"] != 65534
 
 
 def _read(evidence: Evidence, entries: dict, root: str, name: str):
