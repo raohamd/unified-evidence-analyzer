@@ -34,6 +34,8 @@ class ArtifactType(str, Enum):
     SYSLOG = "syslog"
     AUTH_LOG = "auth_log"
     SHELL_HISTORY = "shell_history"
+    RECYCLE_BIN = "recycle_bin"
+    USER_ACCOUNT = "user_account"
     # Browser / Android / macOS (Hafsah)
     BROWSER_HISTORY = "browser_history"
     BROWSER_DOWNLOAD = "browser_download"
@@ -44,6 +46,7 @@ class ArtifactType(str, Enum):
     INSTANT_MESSAGE = "instant_message"  # WhatsApp, Signal, Telegram, ...
     PLIST = "plist"
     UNIFIED_LOG = "unified_log"
+    PHOTO_EXIF = "photo_exif"
     # Generic
     FILE_SYSTEM = "file_system"
     OTHER = "other"

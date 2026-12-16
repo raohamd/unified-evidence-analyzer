@@ -688,7 +688,9 @@ def guess_platform(ev: Evidence) -> str:
         ("windows", ("/windows/system32",)),
         ("macos", ("/system/library/coreservices", "/library/preferences/systemconfiguration")),
         ("android", ("/data/data", "/data/system/packages.xml", "/apps")),
-        ("linux", ("/etc/os-release", "/etc/passwd")),
+        ("linux", ("/etc/os-release", "/etc/passwd", "/etc/crontab", "/var/log/syslog",
+                   "/var/log/auth.log", "/var/log/messages", "/var/log/secure",
+                   "/var/log/wtmp")),
     ]
     paths = [e.path.lower() for e in ev.walk()]
     for platform, needles in markers:

@@ -8,6 +8,9 @@ Reads the hives with python-registry and extracts:
   * USB storage devices (SYSTEM): vendor, product, serial, first install, last connect and
     last removal times.
   * Run / RunOnce keys (SOFTWARE, NTUSER.DAT): programs set to start automatically.
+  * Installed programs (SOFTWARE and NTUSER.DAT ``...\\CurrentVersion\\Uninstall``): name,
+    version, publisher, install date and location of each installed program.
+  * RecentDocs (NTUSER.DAT): documents and folders the user opened recently, in order.
 
 Registry keys only store a "last written" time. Where an event has no time of its own, that
 time is used and ``timestamp_desc`` says so.
@@ -45,6 +48,12 @@ RUN_KEYS_USER = (
     "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
     "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
 )
+UNINSTALL_SOFTWARE = (
+    "Microsoft\\Windows\\CurrentVersion\\Uninstall",
+    "Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+)
+UNINSTALL_USER = ("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",)
+RECENTDOCS = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RecentDocs"
 SHELLBAG_KEYS = {
     "usrclass": "Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU",
     "ntuser": "Software\\Microsoft\\Windows\\Shell\\BagMRU",
@@ -303,6 +312,102 @@ def run_keys(root, paths) -> list[dict]:
     return out
 
 
+# --------------------------------------------------------------------------- installed programs
+
+def _values(key) -> dict:
+    out = {}
+    for v in key.values():
+        try:
+            out[v.name()] = v.value()
+        except Exception:  # noqa: BLE001 - one bad value must not hide the others
+            continue
+    return out
+
+
+def installed_programs(root, paths) -> list[dict]:
+    """Programs listed under the Uninstall keys (entries without a DisplayName are skipped)."""
+    out = []
+    for path in paths:
+        key = _subkey(root, path)
+        if key is None:
+            continue
+        for sub in key.subkeys():
+            v = _values(sub)
+            name = v.get("DisplayName")
+            if not name or str(v.get("SystemComponent", "0")) == "1":
+                continue
+            install_date = str(v.get("InstallDate") or "").strip()
+            date = None
+            if re.fullmatch(r"\d{8}", install_date):
+                try:
+                    date = datetime.strptime(install_date, "%Y%m%d").replace(tzinfo=timezone.utc)
+                except ValueError:
+                    date = None
+            out.append({"key": path, "subkey": sub.name(), "name": str(name),
+                        "version": v.get("DisplayVersion"), "publisher": v.get("Publisher"),
+                        "install_date": date, "install_location": v.get("InstallLocation"),
+                        "uninstall": v.get("UninstallString"),
+                        "key_written": _utc(sub.timestamp()),
+                        "wow64": path.startswith("Wow6432Node")})
+    return out
+
+
+# --------------------------------------------------------------------------- RecentDocs
+
+def _mru_order(key) -> list[str]:
+    for v in key.values():
+        if v.name() == "MRUListEx":
+            raw = v.raw_data()
+            order = []
+            for i in range(0, len(raw) - 3, 4):
+                (n,) = struct.unpack_from("<I", raw, i)
+                if n == 0xFFFFFFFF:
+                    break
+                order.append(str(n))
+            return order
+    return []
+
+
+def _recent_name(raw: bytes) -> str | None:
+    end = 0
+    while end + 1 < len(raw) and raw[end:end + 2] != b"\0\0":
+        end += 2
+    name = raw[:end].decode("utf-16-le", errors="replace")
+    return name or None
+
+
+def recent_docs(ntuser_root) -> list[dict]:
+    """Recently opened items, newest first. Only the newest item of a key has a known time
+    (the key's last written time); the others were opened before it."""
+    root = _subkey(ntuser_root, RECENTDOCS)
+    if root is None:
+        return []
+    newest_in_ext: dict[str, datetime] = {}
+    for sub in root.subkeys():  # per-extension keys, e.g. ".docx", "Folder"
+        order = _mru_order(sub)
+        vals = {v.name(): v for v in sub.values()}
+        if order and order[0] in vals:
+            name = _recent_name(vals[order[0]].raw_data())
+            if name:
+                newest_in_ext[name] = _utc(sub.timestamp())
+    vals = {v.name(): v for v in root.values()}
+    out = []
+    for pos, idx in enumerate(_mru_order(root)):
+        if idx not in vals:
+            continue
+        name = _recent_name(vals[idx].raw_data())
+        if not name:
+            continue
+        if pos == 0:
+            ts, how = _utc(root.timestamp()), "Opened (RecentDocs newest)"
+        elif name in newest_in_ext:
+            ts, how = newest_in_ext[name], "Opened (newest of its type)"
+        else:
+            ts, how = _utc(root.timestamp()), "Opened before (RecentDocs list)"
+        out.append({"name": name, "position": pos, "time": ts, "how": how})
+    return out
+
+
 # --------------------------------------------------------------------------- parse
 
 def _hive_kind(path: str) -> str | None:
@@ -343,6 +448,22 @@ def artifacts_from_hive(kind: str, root, evidence_id: str, source_path: str | No
         for e in run_keys(root, RUN_KEYS_USER):
             add(e["key_written"], f"Autostart (HKCU\\...\\{e['key'].rsplit(chr(92), 1)[-1]}):"
                 f" {e['name']} = {e['command']}", "Key Last Written", {**e, "key_written": None})
+    if kind == "ntuser":
+        for e in recent_docs(root):
+            add(e["time"], f"Recent document or folder (RecentDocs #{e['position'] + 1}): "
+                f"{e['name']}", e["how"],
+                {"key": "RecentDocs", "name": e["name"], "mru_position": e["position"]})
+    if kind in ("ntuser", "software"):
+        for e in installed_programs(root, UNINSTALL_USER if kind == "ntuser"
+                                    else UNINSTALL_SOFTWARE):
+            ver = f" {e['version']}" if e["version"] else ""
+            pub = f" ({e['publisher']})" if e["publisher"] else ""
+            extra = {k: (v.isoformat() if isinstance(v, datetime) else v)
+                     for k, v in e.items() if k != "key_written"}
+            extra["key"] = "Uninstall"
+            ts, how = (e["install_date"], "Install Date (day only)") if e["install_date"] \
+                else (e["key_written"], "Key Last Written")
+            add(ts, f"Program installed: {e['name']}{ver}{pub}", how, extra)
     if kind in SHELLBAG_KEYS:
         bag = _subkey(root, SHELLBAG_KEYS[kind])
         for e in shellbags(bag) if bag is not None else []:

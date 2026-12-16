@@ -15,8 +15,8 @@ Timestamp choice, best first:
                                                    extra["timezone_assumed"]
 HEIC/HEIF (newer iPhones) is not read yet.
 
-``ArtifactType`` has no photo value yet, so this uses ``ArtifactType.OTHER`` with
-``extra["kind"] == "photo_exif"``.
+Artifacts have the type ``ArtifactType.PHOTO_EXIF``. ``extra["kind"] == "photo_exif"`` is
+kept as well, so filters written for the earlier OTHER type still work.
 """
 
 from __future__ import annotations
@@ -228,7 +228,7 @@ def parse_photo(path: str | Path, evidence_id: str,
     return Artifact(
         timestamp=ts,
         source=_source_for(source_path),
-        artifact_type=ArtifactType.OTHER,
+        artifact_type=ArtifactType.PHOTO_EXIF,
         description=f"Photo taken: {name} ({camera}){where}",
         evidence_id=evidence_id,
         source_path=source_path,
