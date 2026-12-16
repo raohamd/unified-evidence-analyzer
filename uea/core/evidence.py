@@ -494,6 +494,9 @@ class DiskImageEvidence(Evidence):
         self.sector_size = 512
         self._fs: dict[str, object] = {}  # mount prefix -> FS_Info
         self.partition_table = None
+        # Every parser walks the whole image; on a large disk one walk takes about a
+        # minute, so the first full walk is kept in memory and reused.
+        self._walk_cache: list[FileEntry] | None = None
         self._load_filesystems()
 
     def _load_filesystems(self) -> None:
@@ -582,6 +585,19 @@ class DiskImageEvidence(Evidence):
 
     def walk(self, root: str = "/") -> Iterator[FileEntry]:
         root = _norm(root)
+        if self._walk_cache is None and root == "/":
+            self._walk_cache = list(self._walk_uncached("/"))
+        if self._walk_cache is not None:
+            if root == "/":
+                yield from self._walk_cache
+            else:
+                # NTFS and FAT look paths up without case, so the filter does too.
+                prefix = root.rstrip("/").lower() + "/"
+                yield from (e for e in self._walk_cache if e.path.lower().startswith(prefix))
+            return
+        yield from self._walk_uncached(root)
+
+    def _walk_uncached(self, root: str) -> Iterator[FileEntry]:
         if root == "/" and "/" not in self._fs:
             for mount, fs in self._fs.items():
                 yield FileEntry(path=mount, is_dir=True)
