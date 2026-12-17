@@ -1,0 +1,94 @@
+name: build-exe
+# Builds the Windows program with PyInstaller and an installer with Inno Setup, checks that the
+# packaged uea.exe really works, and keeps both as downloads on the workflow run.
+# Pushing a tag such as v0.2.0 also publishes them on the repository's Releases page.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - uea.spec
+      - tools/build_exe.ps1
+      - tools/installer.iss
+      - requirements*.txt
+      - .github/workflows/build-exe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write   # only used to attach files to a release when a v* tag is pushed
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the program's libraries and PyInstaller
+        run: pip install -r requirements.txt pyinstaller pyyaml python-docx segno yara-python tzdata
+
+      - name: Build the program folder
+        run: python -m PyInstaller --noconfirm --clean uea.spec
+
+      - name: Check the packaged program works
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $ErrorActionPreference = "Stop"
+          $uea = "dist\UnifiedEvidenceAnalyzer\uea.exe"
+          function Run { & $uea @args; if ($LASTEXITCODE -ne 0) { throw "uea $args failed ($LASTEXITCODE)" } }
+          Run --version
+          $parsers = & $uea parsers | Select-String "uea\.parsers\."
+          "$($parsers.Count) parsers found"
+          if ($parsers.Count -lt 20) { throw "parsers missing from the .exe" }
+          if (& $uea parsers | Select-String "cannot import") { throw "a parser cannot import a library" }
+          New-Item -ItemType Directory smoke | Out-Null
+          Run --sample-report smoke\sample.html
+          Run --sample-report smoke\sample.docx
+          Run --sample-report smoke\sample.pdf
+          python tools\make_sample_evidence.py smoke\ev
+          $ev = (Get-ChildItem smoke\ev).FullName
+          & $uea triage smoke\case @ev --examiner CI --hash-files --keywords password
+          if ($LASTEXITCODE -ne 0) { throw "uea triage failed ($LASTEXITCODE)" }
+          Run stats smoke\case
+          Run verify smoke\case
+
+      - name: Zip the program folder
+        run: |
+          $v = python -c "import uea; print(uea.__version__)"
+          "VERSION=$v" | Out-File -Append $env:GITHUB_ENV
+          Compress-Archive dist\UnifiedEvidenceAnalyzer "dist\UnifiedEvidenceAnalyzer-$v-windows.zip"
+
+      - name: Build the installer
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:PATH += ";C:\Program Files (x86)\Inno Setup 6"
+          }
+          iscc /DAppVersion=$env:VERSION tools\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UnifiedEvidenceAnalyzer-${{ env.VERSION }}-windows
+          path: |
+            dist/UnifiedEvidenceAnalyzer-*-setup.exe
+            dist/UnifiedEvidenceAnalyzer-*-windows.zip
+          retention-days: 30
+
+      - name: Publish on the Releases page (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create $env:GITHUB_REF_NAME --title "Unified Evidence Analyzer $env:GITHUB_REF_NAME"
+          --notes "Windows installer and portable zip. Run the setup .exe, or unzip and open UnifiedEvidenceAnalyzer.exe."
+          (Get-ChildItem dist\UnifiedEvidenceAnalyzer-*-setup.exe).FullName
+          (Get-ChildItem dist\UnifiedEvidenceAnalyzer-*-windows.zip).FullName
