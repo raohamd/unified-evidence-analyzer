@@ -297,7 +297,9 @@ def test_chrome_search_terms(tmp_path):
     """)
     con.commit()
     con.close()
-    arts = chrome.parse_history_db(db, "EV001", source_path=str(db).replace("\\", "/"))
+    # the path inside the evidence (the temp folder on Windows is under another Users\<name>)
+    inside = "/C/Users/bob/AppData/Local/Microsoft/Edge/User Data/Default/History"
+    arts = chrome.parse_history_db(db, "EV001", source_path=inside)
     assert len(arts) == 1
     a = arts[0]
     assert a.description == 'Edge search: "how to wipe disk"' and a.timestamp == T1
