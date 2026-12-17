@@ -10,6 +10,7 @@ Source file: the SQLite database called ``History`` in each browser profile, e.g
 Tables used:
     urls + visits                 one artifact per visit       ("Visited")
     downloads (+ url_chains)      one artifact per download    ("Download Started")
+    keyword_search_terms          one artifact per search      ("Search Results Last Visited")
 
 Timestamps are WebKit time (microseconds since 1601-01-01 UTC), converted to UTC.
 """
@@ -110,6 +111,38 @@ def parse_history_db(path: str | Path, evidence_id: str,
             out.extend(_visits(conn, ctx))
         if has_tables(conn, ["downloads"]):
             out.extend(_downloads(conn, ctx))
+        if has_tables(conn, ["keyword_search_terms", "urls"]):
+            out.extend(_searches(conn, ctx))
+    return out
+
+
+def _searches(conn, ctx: dict) -> list[Artifact]:
+    """Words typed into the address bar / search engine (``keyword_search_terms``).
+
+    Chrome does not store when the search was typed; the time used is the last visit of the
+    results page, and ``timestamp_desc`` says so.
+    """
+    rows = conn.execute(
+        """
+        SELECT k.term, k.url_id, urls.url, urls.last_visit_time
+        FROM keyword_search_terms AS k JOIN urls ON k.url_id = urls.id
+        ORDER BY urls.last_visit_time
+        """
+    )
+    out = []
+    for r in rows:
+        ts = webkit_to_utc(r["last_visit_time"])
+        if ts is None or not r["term"]:
+            continue
+        out.append(Artifact(
+            timestamp=ts,
+            artifact_type=ArtifactType.BROWSER_HISTORY,
+            description=f"{ctx['browser']} search: \"{shorten(r['term'], 100)}\"",
+            timestamp_desc="Search Results Last Visited",
+            extra={"browser": ctx["browser"], "profile": ctx["profile"],
+                   "search_term": r["term"], "url": r["url"]},
+            **_base(ctx),
+        ))
     return out
 
 

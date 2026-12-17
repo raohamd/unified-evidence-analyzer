@@ -247,8 +247,30 @@ def _recent_lnk(evidence, entry, evidence_id) -> list[Artifact]:
     return out
 
 
+# Jump List AppIDs of common programs (from public AppID lists). Only well-established IDs
+# are listed: a wrong name would mislead, an unknown one just shows the ID.
+KNOWN_APP_IDS = {
+    "1b4dd67f29cb1962": "Windows Explorer",
+    "f01b4d95cf55d32a": "Windows Explorer",
+    "5f7b5f1e01b83767": "Windows Explorer (Quick Access)",
+    "7e4dca80246863e3": "Control Panel",
+    "9b9cdc69c1c24e2b": "Notepad (64-bit)",
+    "918e0ecb43d17e23": "Notepad (32-bit)",
+    "12dc1ea8e34b5a6": "Microsoft Paint",
+    "1bc392b8e104a00e": "Remote Desktop Connection",
+    "5d696d521de238c3": "Google Chrome",
+    "28c8b86deab549a1": "Internet Explorer",
+    "a7bd71699cd38d1c": "Microsoft Word 2010",
+    "9839aec31243a928": "Microsoft Excel 2010",
+}
+
+
 def _app_id(name: str) -> str:
     return name.split(".", 1)[0]
+
+
+def app_name(app_id: str) -> str | None:
+    return KNOWN_APP_IDS.get(app_id.lower())
 
 
 def _automatic(evidence, entry, evidence_id) -> list[Artifact]:
@@ -271,9 +293,13 @@ def _automatic(evidence, entry, evidence_id) -> list[Artifact]:
         extra = {**info, "app_id": app, "jump_list": "automatic",
                  "entry_number": item["entry_number"], "hostname": item["hostname"],
                  "pinned": item["pinned"]}
+        if app_name(app):
+            extra["app_name"] = app_name(app)
         if "access_count" in item:
             extra["access_count"] = item["access_count"]
-        out.append(_artifact(item["last_access"], f"Jump list: opened {target}", "Last Accessed",
+        via = f" with {app_name(app)}" if app_name(app) else ""
+        out.append(_artifact(item["last_access"], f"Jump list: opened {target}{via}",
+                             "Last Accessed",
                              evidence_id, entry.path, digest, extra))
     return out
 
@@ -290,8 +316,13 @@ def _custom(evidence, entry, evidence_id) -> list[Artifact]:
         ts = entry.mtime or from_filetime(struct.unpack_from("<Q", data, m.start() + 44)[0])
         if ts is None:
             continue
-        extra = {**_lnk_extra(info), "app_id": _app_id(entry.name), "jump_list": "custom"}
-        out.append(_artifact(ts, f"Jump list item: {info['target'] or info.get('arguments', '')}",
+        app = _app_id(entry.name)
+        extra = {**_lnk_extra(info), "app_id": app, "jump_list": "custom"}
+        if app_name(app):
+            extra["app_name"] = app_name(app)
+        via = f" ({app_name(app)})" if app_name(app) else ""
+        out.append(_artifact(ts, f"Jump list item{via}: "
+                             f"{info['target'] or info.get('arguments', '')}",
                              "Jump List Modified", evidence_id, entry.path, digest, extra))
     return out
 

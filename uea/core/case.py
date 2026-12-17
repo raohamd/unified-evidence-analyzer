@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from uea import __version__
+from uea.core import filehash, keyword_search
 from uea.core.case_db import CaseDB, EvidenceRecord, utcnow
 from uea.core.evidence import Evidence, EvidenceError, detect_kind, open_evidence
 from uea.core.hashing import VerifyResult, evidence_files, hash_evidence, verify
@@ -161,6 +162,8 @@ class Case:
                 res = run_parser(info, ev, evidence_id)
                 if res.status == "ok":
                     self.db.replace_artifacts(evidence_id, info.module, res.artifacts)
+                    if info.module == filehash.FS_PARSER:
+                        filehash.apply_to_timeline(self.db, evidence_id)  # keep hash marks
                 self.db.finish_parser_run(run_id, res.status, len(res.artifacts), res.error,
                                           res.warnings)
                 results.append(res)
@@ -173,3 +176,44 @@ class Case:
                             f"{total} artifacts, {errors} parser error(s)"
                             + (f", {warned} parser(s) with warnings" if warned else ""))
         return results
+
+    # ------------------------------------------------------------------ file contents
+    def hash_files(self, evidence_id: str, max_size: int | None = filehash.DEFAULT_MAX_SIZE,
+                   progress: Callable[[int], None] | None = None,
+                   examiner: str | None = None) -> filehash.HashRun:
+        """Hash every file inside one evidence item (MD5, SHA-1, SHA-256) and store them.
+
+        The hashes are also copied onto the file system timeline events, so loaded
+        known-good / known-bad hash sets mark those events in the GUI and the report.
+        """
+        examiner = examiner or self.examiner
+        with self.open_evidence(evidence_id) as ev:
+            run = filehash.hash_evidence_files(ev, max_size, progress)
+        filehash.store_file_hashes(self.db, evidence_id, run.hashed)
+        filehash.apply_to_timeline(self.db, evidence_id)
+        self.db.log_custody("File hashes computed", evidence_id, examiner,
+                            f"{len(run.hashed)} files hashed (MD5, SHA-1, SHA-256), "
+                            f"{run.skipped_large} larger than the limit skipped, "
+                            f"{run.unreadable} unreadable; read-only access")
+        return run
+
+    def keyword_search(self, evidence_id: str, keywords: list[str], regex: bool = False,
+                       max_size: int | None = filehash.DEFAULT_MAX_SIZE,
+                       progress: Callable[[int], None] | None = None,
+                       examiner: str | None = None) -> keyword_search.SearchRun:
+        """Search the contents of every file for the keywords and store the hits.
+
+        Hits are saved as ``keyword_hit`` artifacts and replace the previous search's hits
+        for this evidence item.
+        """
+        examiner = examiner or self.examiner
+        with self.open_evidence(evidence_id) as ev:
+            run = keyword_search.search_evidence(ev, keywords, regex, max_size, progress)
+            arts = keyword_search.hits_to_artifacts(run.hits, evidence_id,
+                                                    keyword_search.platform_of(ev))
+        self.db.replace_artifacts(evidence_id, keyword_search.PARSER_NAME, arts)
+        self.db.log_custody("Keyword search", evidence_id, examiner,
+                            f"{len(keywords)} keyword(s) ({', '.join(keywords)[:200]}): "
+                            f"{len(run.hits)} hit(s) in {run.files_searched} files; "
+                            "read-only access")
+        return run

@@ -36,6 +36,9 @@ class ArtifactType(str, Enum):
     SHELL_HISTORY = "shell_history"
     RECYCLE_BIN = "recycle_bin"
     USER_ACCOUNT = "user_account"
+    AMCACHE = "amcache"        # Amcache.hve: programs present / run, with SHA-1
+    SHIMCACHE = "shimcache"    # AppCompatCache in the SYSTEM hive
+    SRUM = "srum"              # System Resource Usage Monitor (SRUDB.dat)
     # Browser / Android / macOS (Hafsah)
     BROWSER_HISTORY = "browser_history"
     BROWSER_DOWNLOAD = "browser_download"
@@ -49,6 +52,7 @@ class ArtifactType(str, Enum):
     PHOTO_EXIF = "photo_exif"
     # Generic
     FILE_SYSTEM = "file_system"
+    KEYWORD_HIT = "keyword_hit"  # a search term found in a file's contents
     OTHER = "other"
 
 

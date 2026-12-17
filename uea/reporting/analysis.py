@@ -58,6 +58,8 @@ RULES: list[tuple[str, str | None, str | None, tuple[str, ...]]] = [
     ("Authentication", "T1548.003", "Sudo and Sudo Caching", ("sudo:",)),
     ("Communication", None, None, ("sms ", "call to", "call from")),
     ("Suspicious file", "T1027", "Obfuscated Files or Information", ("high entropy",)),
+    # The examiner's own search terms (uea keyword-search / triage --keywords).
+    ("Keyword hit", None, None, ("keyword_hit",)),
 ]
 
 # Main ATT&CK tactic for each technique used above.
@@ -93,7 +95,7 @@ CATEGORY_COLORS = {
     "Anti-forensics": "#9b1c1c", "Removable media": "#8a4b00", "Data transfer": "#6b2f8f",
     "Persistence": "#1e4f8c", "Authentication": "#2f5d3a", "Communication": "#4b5563",
     "Suspicious file": "#7a5c00", "Sigma rule": "#0e6e6e", "Known-bad hash": "#b42318",
-    "YARA match": "#a0410d",
+    "YARA match": "#a0410d", "Keyword hit": "#5b3fa0",
 }
 
 

@@ -13,6 +13,11 @@
     python -m uea custody cases/CASE-001
     python -m uea export cases/CASE-001 --format csv -o timeline.csv
     python -m uea report cases/CASE-001 -o reports/case.html     (.html, .docx or .pdf)
+    python -m uea summary cases/CASE-001                          plain-English case summary
+    python -m uea hashset cases/CASE-001 add bad_hashes.txt --kind known-bad
+    python -m uea hash-files cases/CASE-001                       hash files, flag matches
+    python -m uea keyword-search cases/CASE-001 invoice "jean smith"
+    python -m uea triage cases/CASE-002 evidence/laptop.E01 --examiner Hamd --keywords x y
 
 The GUI (Ali) calls the same ``uea.core.case.Case`` API, so both behave identically.
 """
@@ -365,6 +370,188 @@ def cmd_report(a):
         return 1 if failed else 0
 
 
+# ---------------------------------------------------------------- automation
+
+MB = 1024 * 1024
+
+
+def _ids(case, evidence_id):
+    recs = case.db.list_evidence()
+    if evidence_id:
+        case.db.get_evidence(evidence_id)  # KeyError when unknown
+        return [evidence_id]
+    from uea.core.runner import PARSABLE_KINDS
+    return [r.evidence_id for r in recs if r.kind in PARSABLE_KINDS]
+
+
+def _counter(label):
+    """Progress printer for long loops over files (only on a terminal)."""
+    if not sys.stdout.isatty():
+        return None
+
+    def show(n):
+        if n % 500 == 0:
+            print(f"\r  {label}: {n:,} files", end="", flush=True)
+    return show
+
+
+def _show_matches(matches, limit=50):
+    bad_rows = [m for m in matches if m["kind"] == "known-bad"]
+    good = len(matches) - len(bad_rows)
+    if bad_rows:
+        print(bad(f"{len(bad_rows)} file(s) match a KNOWN-BAD hash list"))
+        table([[m["evidence_id"], m["set_name"], m["path"] + (" (deleted)" if m["deleted"]
+                                                              else ""), m["sha256"][:16] + "..."]
+               for m in bad_rows[:limit]], ["ev", "hash set", "file", "sha256"], max_width=70)
+    else:
+        print(ok("No file matches a known-bad hash list"))
+    print(dim(f"{good} file(s) match a known-good list (hidden with the GUI's known-good filter)"))
+
+
+def cmd_hashset(a):
+    from uea.reporting.hashsets import HashSetStore
+    with Case.open(a.case) as case:
+        store = HashSetStore(case.db)
+        if a.action == "add":
+            if not a.file:
+                raise CaseError("give the hash list file: uea hashset CASE add FILE --kind ...")
+            n = store.load_file(a.file, a.kind, a.name)
+            case.db.log_custody("Hash set loaded", None, case.examiner,
+                                f"{a.kind}: {a.name or os.path.basename(a.file)} ({n} hashes)")
+            print(ok(f"Loaded {n} {a.kind} hashes") + f" from {a.file}")
+        elif a.action == "remove":
+            if not a.name:
+                raise CaseError("give the set to remove with --name")
+            store.remove_set(a.name)
+            print(ok(f"Removed hash set {a.name}"))
+        rows = [[name, kind, n] for name, kind, n in store.sets()]
+        if rows:
+            table(rows, ["hash set", "kind", "hashes"])
+        else:
+            print(dim("No hash sets loaded. Add one: uea hashset CASE add FILE --kind known-bad"))
+
+
+def cmd_hash_files(a):
+    from uea.core.filehash import lookup_file_hashes
+    with Case.open(a.case) as case:
+        for eid in _ids(case, a.evidence_id):
+            print(head(eid) + " hashing files (MD5, SHA-1, SHA-256) ...")
+            run = case.hash_files(eid, a.max_size * MB if a.max_size else None,
+                                  progress=_counter("hashed"))
+            print(("\r" if sys.stdout.isatty() else "")
+                  + f"  {len(run.hashed):,} files hashed"
+                  + (f", {run.skipped_large} over {a.max_size} MB skipped" if run.skipped_large
+                     else "") + (f", {run.unreadable} unreadable" if run.unreadable else ""))
+        _show_matches(lookup_file_hashes(case.db, a.evidence_id))
+
+
+def cmd_hash_lookup(a):
+    from uea.core.filehash import count_file_hashes, lookup_file_hashes
+    from uea.reporting.hashsets import HashSetStore
+    with Case.open(a.case) as case:
+        if not count_file_hashes(case.db):
+            print(warn("No file hashes yet: run 'uea hash-files' first"))
+        _show_matches(lookup_file_hashes(case.db))
+        store = HashSetStore(case.db)
+        arts = [x for x in case.db.timeline() if x.parser != "uea.parsers.filesystem_timeline"]
+        bad_n, good_n = store.tag(arts)
+        flagged = [x for x in arts if str(x.extra.get("hashset", "")).startswith("known-bad")]
+        if flagged:
+            print(bad(f"\n{bad_n} other event(s) carry a known-bad hash") + dim(
+                " (e.g. Amcache SHA-1)"))
+            table([[short_ts(x.timestamp.isoformat()), x.evidence_id, x.description]
+                   for x in flagged[:50]], ["timestamp (UTC)", "ev", "description"],
+                  max_width=90)
+
+
+def cmd_keyword_search(a):
+    words = list(a.keywords or [])
+    if a.file:
+        with open(a.file, encoding="utf-8-sig") as fh:
+            words += [w.strip() for w in fh if w.strip() and not w.startswith("#")]
+    if not words:
+        raise CaseError("give keywords or --file with one keyword per line")
+    with Case.open(a.case) as case:
+        for eid in _ids(case, a.evidence):
+            print(head(eid) + f" searching for {len(words)} keyword(s) ...")
+            run = case.keyword_search(eid, words, a.regex,
+                                      a.max_size * MB if a.max_size else None,
+                                      progress=_counter("searched"))
+            print(("\r" if sys.stdout.isatty() else "")
+                  + f"  {run.files_searched:,} files searched, {len(run.hits)} hit(s)"
+                  + (f", {run.skipped_large} over {a.max_size} MB skipped" if run.skipped_large
+                     else ""))
+            if run.hits:
+                table([[h.keyword, h.count, h.encoding,
+                        h.path + (" (deleted)" if h.entry and h.entry.deleted else ""),
+                        h.context] for h in run.hits[: a.limit]],
+                      ["keyword", "hits", "found as", "file", "context"], max_width=50)
+                if len(run.hits) > a.limit:
+                    print(dim(f"... {len(run.hits) - a.limit} more; all are on the timeline "
+                              "as type keyword_hit"))
+
+
+def cmd_summary(a):
+    import shutil
+
+    from uea.reporting.narrative import build_narrative, narrative_text
+    from uea.reporting.report import CaseInfo, build_report
+    with Case.open(a.case) as case:
+        items = _filtered(case, a)
+        data = build_report(CaseInfo(case_name=case.info.get("name", "")), items, db=case.db)
+        width = min(shutil.get_terminal_size((100, 20)).columns, 110)
+        print(head(f"Case summary: {case.info.get('name', '')}") + "\n")
+        print(narrative_text(build_narrative(data), width))
+
+
+def cmd_triage(a):
+    from uea.core.triage import run_triage
+    words = list(a.keywords or [])
+    if a.keyword_file:
+        with open(a.keyword_file, encoding="utf-8-sig") as fh:
+            words += [w.strip() for w in fh if w.strip() and not w.startswith("#")]
+    t0 = datetime.now(timezone.utc)
+    print(head("Triage") + f" {a.case}")
+    res = run_triage(a.case, a.evidence, name=a.name, examiner=a.examiner,
+                     case_number=a.number, report=a.output, bad_hashes=a.bad_hashes or [],
+                     good_hashes=a.good_hashes or [], keywords=words, regex=a.regex,
+                     hash_files=a.hash_files, max_size=a.max_size * MB if a.max_size else None,
+                     verify=not a.no_verify, organisation=a.organisation or "",
+                     on_step=lambda m: print(dim("  > " + m)))
+    print(head("\nEvidence"))
+    for eid, path, new in res.evidence:
+        state = res.verify.get(eid, "")
+        colour = bad if state.startswith("FAILED") else ok if state.startswith("passed") else dim
+        print(f"  {eid}  {'added' if new else 'already in case'}  {path}\n"
+              f"         {colour(state)}")
+    print(head("\nParsers"))
+    for eid, results in res.parsed.items():
+        oks = sum(r.status == "ok" for r in results)
+        errs = [r for r in results if r.status == "error"]
+        found = sum(len(r.artifacts) for r in results)
+        print(f"  {eid}  {oks} ran, {found:,} events"
+              + (bad(f", {len(errs)} failed: " + ", ".join(r.parser.rsplit('.', 1)[-1]
+                                                          for r in errs)) if errs else ""))
+    if res.files_hashed:
+        print(head("\nHash lookup") + dim(f"  ({res.files_hashed:,} files hashed)"))
+        _show_matches(res.hash_matches, limit=20)
+    if words:
+        print(head("\nKeyword search") + f"  {res.keyword_hits} hit(s) for "
+              + ", ".join(f'"{w}"' for w in words))
+    print(head("\nFlagged for review"))
+    if res.flagged:
+        for cat, n in res.flagged.most_common():
+            print(f"  {n:>6}  {cat}")
+    else:
+        print(dim("  nothing flagged"))
+    from uea.reporting.narrative import narrative_text
+    print(head("\nCase summary") + "\n" + narrative_text(res.narrative, 100))
+    secs = (datetime.now(timezone.utc) - t0).total_seconds()
+    print(ok(f"\nTriage finished in {secs:.0f}s") + f": {res.artifacts:,} events, report "
+          f"{res.report_path}\n  SHA-256 {res.report_sha256}")
+    return 0 if res.ok else 1
+
+
 # ---------------------------------------------------------------- argument parser
 
 def build_parser() -> argparse.ArgumentParser:
@@ -462,6 +649,69 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("case")
     s.add_argument("evidence_id", nargs="?")
     s.set_defaults(func=cmd_custody)
+
+    s = sub.add_parser("hashset", help="load, list or remove known-good / known-bad hash lists")
+    s.add_argument("case")
+    s.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    s.add_argument("file", nargs="?", help="hash list: one hash per line, md5sum/sha256sum "
+                   "output, NSRL CSV or any CSV with an md5/sha1/sha256 column")
+    s.add_argument("--kind", choices=["known-bad", "known-good"], default="known-bad")
+    s.add_argument("--name", help="name of the set (default: the file name)")
+    s.set_defaults(func=cmd_hashset)
+
+    s = sub.add_parser("hash-files", help="hash every file inside the evidence and flag "
+                       "matches with the loaded hash lists")
+    s.add_argument("case")
+    s.add_argument("evidence_id", nargs="?")
+    s.add_argument("--max-size", type=int, default=64, metavar="MB",
+                   help="skip files bigger than this (default 64 MB, 0 = no limit)")
+    s.set_defaults(func=cmd_hash_files)
+
+    s = sub.add_parser("hash-lookup", help="show files and events that match the hash lists")
+    s.add_argument("case")
+    s.set_defaults(func=cmd_hash_lookup)
+
+    s = sub.add_parser("keyword-search", help="search the contents of every file for keywords")
+    s.add_argument("case")
+    s.add_argument("keywords", nargs="*")
+    s.add_argument("--file", help="text file with one keyword per line")
+    s.add_argument("--evidence", help="only this evidence id")
+    s.add_argument("--regex", action="store_true", help="keywords are regular expressions")
+    s.add_argument("--max-size", type=int, default=64, metavar="MB",
+                   help="skip files bigger than this (default 64 MB, 0 = no limit)")
+    s.add_argument("--limit", type=int, default=40, help="hits to print (all are stored)")
+    s.set_defaults(func=cmd_keyword_search)
+
+    s = sub.add_parser("summary", help="plain-English summary of the case")
+    s.add_argument("case")
+    for flag in ("source", "type", "evidence", "search"):
+        s.add_argument(f"--{flag}")
+    s.add_argument("--from", dest="start", type=parse_dt)
+    s.add_argument("--to", dest="end", type=parse_dt)
+    s.set_defaults(func=cmd_summary)
+
+    s = sub.add_parser("triage", help="one step: add, verify, parse, hash, search, analyse "
+                       "and report")
+    s.add_argument("case", help="case folder (created if it does not exist)")
+    s.add_argument("evidence", nargs="*", help="evidence files (none: re-triage the case)")
+    s.add_argument("--name", help="case name for a new case (default: the folder name)")
+    s.add_argument("--examiner", help="examiner (needed for a new case)")
+    s.add_argument("--number", help="case / reference number for a new case")
+    s.add_argument("--organisation", help="organisation shown on the report")
+    s.add_argument("--bad-hashes", nargs="+", metavar="FILE", help="known-bad hash lists")
+    s.add_argument("--good-hashes", nargs="+", metavar="FILE",
+                   help="known-good hash lists (e.g. NSRL)")
+    s.add_argument("--hash-files", action="store_true",
+                   help="hash every file even when no hash list is given")
+    s.add_argument("--keywords", nargs="+", metavar="WORD", help="words to search for")
+    s.add_argument("--keyword-file", help="text file with one keyword per line")
+    s.add_argument("--regex", action="store_true", help="keywords are regular expressions")
+    s.add_argument("--max-size", type=int, default=64, metavar="MB",
+                   help="files bigger than this are not hashed or searched (default 64)")
+    s.add_argument("--no-verify", action="store_true", help="skip the integrity check")
+    s.add_argument("-o", "--output", help="report file .html/.docx/.pdf "
+                   "(default: CASE/reports/triage-<time>.html)")
+    s.set_defaults(func=cmd_triage)
     return p
 
 
@@ -469,6 +719,6 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args) or 0
-    except (CaseError, EvidenceError, KeyError, FileNotFoundError) as e:
+    except (CaseError, EvidenceError, KeyError, FileNotFoundError, ValueError) as e:
         print(bad(f"error: {e}"), file=sys.stderr)
         return 2

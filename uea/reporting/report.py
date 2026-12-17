@@ -46,6 +46,7 @@ from uea.reporting.graph import build_graph, graph_svg
 from uea.reporting.hashsets import HashSetStore
 from uea.reporting.integrity import data_fingerprint, qr_svg, write_sidecar
 from uea.reporting.intel import WorkHours, correlate, detect_anomalies, extract_iocs
+from uea.reporting.narrative import CAVEAT, build_narrative
 from uea.reporting.notes import CaseNotes
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -298,6 +299,7 @@ def render_html(data: ReportData, pdf: bool = False) -> str:
         accounts_linked=accounts_linked, anomalies=anomalies, anomaly_rows=anomaly_rows,
         fingerprint=fingerprint, qr=Markup(qr), graph=graph,
         graph_svg=Markup("" if pdf else graph_svg(graph)),
+        story=build_narrative(data, flags), story_caveat=CAVEAT,
     )
 
 
