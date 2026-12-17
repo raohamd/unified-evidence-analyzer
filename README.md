@@ -95,6 +95,34 @@ Artifact(
 Template parsers are in `uea/parsers/windows_linux/example_parser.py` (files) and
 `uea/parsers/browser_android_macos/example_sqlite_parser.py` (SQLite).
 
+## Quick install on Windows (no Python needed)
+
+Every push to `main` builds a ready-to-run Windows program
+([build-exe workflow](.github/workflows/build-exe.yml)).
+
+1. Open the repository's **Actions** tab, pick the latest green **build-exe** run, and download
+   `UnifiedEvidenceAnalyzer-<version>-windows` under *Artifacts* (a zip holding both files below).
+   Tagged versions (`v0.2.0`, ...) are also on the **Releases** page.
+2. Either run **`UnifiedEvidenceAnalyzer-<version>-setup.exe`** (installs for your user, no admin
+   password, adds Start-menu shortcuts), or unzip **`UnifiedEvidenceAnalyzer-<version>-windows.zip`**
+   anywhere and open `UnifiedEvidenceAnalyzer.exe` (portable, nothing installed).
+3. The folder has two programs that share the same libraries:
+   - `UnifiedEvidenceAnalyzer.exe`: the GUI (`--sample` opens the demo case).
+   - `uea.exe`: the command line, same commands as `python -m uea`
+     (`uea new-case ...`, `uea parse ...`, `uea triage ...`). The installer's
+     *command prompt* shortcut puts it on the PATH.
+
+The installer keeps cases and reports in `Documents\Unified Evidence Analyzer`. Windows
+SmartScreen may warn the first time because the program is not code-signed: click
+*More info*, then *Run anyway*.
+
+To build it yourself from a working setup (below):
+```powershell
+pip install pyinstaller
+powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1     # dist\UnifiedEvidenceAnalyzer\
+iscc tools\installer.iss                                         # optional setup .exe (Inno Setup 6)
+```
+
 ## Setup on Windows
 
 1. Install **Python 3.12** (3.11 also fine) from python.org. Tick *Add python.exe to PATH*.
