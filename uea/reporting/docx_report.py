@@ -18,6 +18,7 @@ from uea.reporting.analysis import GLOSSARY, categories, kill_chain
 from uea.reporting.graph import build_graph
 from uea.reporting.integrity import write_sidecar
 from uea.reporting.intel import correlate, detect_anomalies, extract_iocs
+from uea.reporting.narrative import CAVEAT, build_narrative
 from uea.reporting.report import ReportData, _fmt_ts
 
 NAVY = (0x0F, 0x2A, 0x44)
@@ -141,6 +142,14 @@ def write_docx(data: ReportData, path: str | Path) -> str:
           f"than one device. "
           f"{len(anomalies)} event(s) show anomalies. The examiner bookmarked "
           f"{len(data.bookmarks)} item(s).")
+
+    # ---------------------------------------------------------------- plain English
+    _heading(doc, f"{next(n)}.", "Case summary in plain English")
+    for heading, text in build_narrative(data, flags):
+        p = doc.add_paragraph()
+        p.add_run(f"{heading}. ").bold = True
+        p.add_run(text)
+    doc.add_paragraph(CAVEAT).runs[0].italic = True
 
     # ---------------------------------------------------------------- 2 conclusions
     _heading(doc, f"{next(n)}.", "Examiner's conclusions")

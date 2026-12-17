@@ -4,7 +4,8 @@
   pdf=False: browser version (full CSS, chart, search). pdf=True: simple markup for Qt's PDF printer.
 #}
 {% set platforms = stats.by_platform | map(attribute=0) | list %}
-{% set sections = [("summary", "Executive summary"), ("conclusions", "Examiner's conclusions"),
+{% set sections = [("summary", "Executive summary"), ("story", "Case summary in plain English"),
+                   ("conclusions", "Examiner's conclusions"),
                    ("scope", "Case details, scope and methodology"),
                    ("evidence", "Evidence items and integrity"), ("narrative", "Attack narrative (MITRE ATT&CK kill chain)"),
                    ("findings", "Key findings"), ("iocs", "Indicators of compromise (IOCs)"),
@@ -208,6 +209,13 @@ bookmarked <b>{{ bookmarked | length }}</b> item(s) with notes.
   <div><b>{{ iocs | length }}</b><span>IOCs</span></div>
 </div>
 {% endif %}
+
+{# ================================================================ plain-English story #}
+{{ h("story") }}
+{% for heading, text in story %}
+<p><b>{{ heading }}.</b> {{ text }}</p>
+{% endfor %}
+<p class="muted"><i>{{ story_caveat }}</i></p>
 
 {# ================================================================ conclusions #}
 {{ h("conclusions") }}

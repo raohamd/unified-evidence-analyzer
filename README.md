@@ -27,6 +27,9 @@ uea/
     runner.py        # finds and runs parsers
     case.py          # Case: the entry point for the CLI and GUI
     case_db.py       # SQLite case DB: evidence, chain of custody, artifacts
+    filehash.py      # hash every file inside the evidence, look up hash lists
+    keyword_search.py  # search file contents (text, UTF-16, inside .docx/.xlsx/.pptx)
+    triage.py        # one-click triage: add, verify, parse, hash, search, report
   parsers/
     windows_linux/          # Ahmed
     browser_android_macos/  # Hafsah
@@ -154,7 +157,27 @@ python -m uea verify cases/DEMO                   # re-hash, prove evidence unch
 python -m uea custody cases/DEMO                  # chain-of-custody log
 python -m uea export cases/DEMO --format csv -o timeline.csv
 python -m uea report cases/DEMO -o reports/demo.html   # or .docx / .pdf; same filters as timeline
+python -m uea summary cases/DEMO                  # plain-English summary of the case
 ```
+
+### Automation
+
+```powershell
+# One step: create the case, add + verify the evidence, run every parser, hash every file,
+# check the hash lists, search for keywords, flag events and write the report.
+python -m uea triage cases/JEAN evidence/nps-2008-jean.E01 --examiner Hamd `
+    --bad-hashes lists/bad.txt --good-hashes lists/NSRLFile.txt --keywords m57 invoice
+
+python -m uea hashset cases/DEMO add lists/bad.txt --kind known-bad    # or known-good
+python -m uea hash-files cases/DEMO          # MD5/SHA-1/SHA-256 of every file, flag matches
+python -m uea hash-lookup cases/DEMO         # matching files and events (Amcache SHA-1 too)
+python -m uea keyword-search cases/DEMO invoice "jean smith" --file words.txt
+```
+
+Hash lists are plain files you supply (one hash per line, `md5sum`/`sha256sum`/`Get-FileHash`
+output, the NSRL `NSRLFile.txt` CSV or any CSV with an md5/sha1/sha256 column); nothing is sent
+to an online service. The report has a "Case summary in plain English" section written from
+the timeline; each sentence is a count or list that can be checked against the events.
 
 `python -m uea commands` lists every command. `python -m uea` on its own opens the GUI, and
 `python -m uea --help` shows the GUI options (`--sample`, `--case`, `--sample-report`, `--import`).

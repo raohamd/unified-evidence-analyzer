@@ -140,8 +140,9 @@ def test_lnk_recent_and_jump_lists(tmp_path):
     opened = by_desc["Opened E:\\exfil\\customers.xlsx"]
     assert opened.timestamp == T1 and opened.timestamp_desc == "Last Opened (LNK modified)"
     assert opened.extra["drive_serial"] == "CAFEF00D" and opened.extra["machine_id"] == "ws01"
-    jump = by_desc["Jump list: opened E:\\exfil\\archive.7z"]
+    jump = by_desc["Jump list: opened E:\\exfil\\archive.7z with Windows Explorer"]
     assert jump.timestamp == T1 and jump.extra["access_count"] == 4
+    assert jump.extra["app_name"] == "Windows Explorer"
     assert jump.extra["app_id"] == "f01b4d95cf55d32a" and jump.extra["drive_type"] == "fixed"
     customs = [a for a in arts if a.extra.get("jump_list") == "custom"]
     assert len(customs) == 1 and customs[0].extra["arguments"] == "copy E: remote:"
