@@ -20,6 +20,7 @@ import json
 import os
 import platform
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -137,7 +138,8 @@ def load_case_tables(db) -> tuple[list[dict], list[dict]]:
     return evidence, custody
 
 
-def verify_evidence(evidence: list[dict]) -> None:
+def verify_evidence(evidence: list[dict],
+                    progress: Callable[[int, str], None] | None = None) -> None:
     """Re-hash each evidence item and store the result in e["verify"].
 
     Uses the same hashing as ``uea verify`` (``hash_evidence``), so folders, split E01 sets
@@ -145,12 +147,16 @@ def verify_evidence(evidence: list[dict]) -> None:
     "mismatch": it does not; "missing": the evidence can't be found from this computer
     (or no intake hash was recorded, as for imported CSV timelines).
     """
-    for e in evidence:
+    for n, e in enumerate(evidence):
         raw = e.get("path") or ""
         p = Path(raw)
         if not raw or not e.get("sha256") or not p.exists():
             e["verify"], e["verify_hash"] = "missing", None
             continue
+        if progress:
+            progress(int(100 * n / len(evidence)),
+                     f"Re-hashing {e.get('evidence_id', '')} ({n + 1} of {len(evidence)}) "
+                     "to check it is unchanged. Big disk images take a few minutes.")
         now = hash_evidence(p, ("sha256",))["sha256"]
         e["verify_hash"] = now
         e["verify"] = "verified" if now == (e.get("sha256") or "").lower() else "mismatch"
@@ -159,7 +165,8 @@ def verify_evidence(evidence: list[dict]) -> None:
 def build_report(case: CaseInfo, artifacts: list[Artifact], db=None,
                  filters: list[str] | None = None, total_artifacts: int | None = None,
                  verify_hashes: bool = False, bookmarks: dict | None = None,
-                 work_hours: WorkHours | None = None) -> ReportData:
+                 work_hours: WorkHours | None = None,
+                 progress: Callable[[int, str], None] | None = None) -> ReportData:
     evidence, custody = load_case_tables(db) if db is not None else ([], [])
     parser_issues = db.parser_issues() if db is not None and hasattr(db, "parser_issues") else []
     if bookmarks is None:
@@ -173,7 +180,7 @@ def build_report(case: CaseInfo, artifacts: list[Artifact], db=None,
         hash_sets = store.sets()
         store.tag(artifacts)
     if verify_hashes:
-        verify_evidence(evidence)
+        verify_evidence(evidence, progress)
     return ReportData(case=case, artifacts=artifacts, evidence=evidence,
                       custody=custody, parser_issues=parser_issues, bookmarks=bookmarks,
                       audit=audit,

@@ -539,19 +539,48 @@ class MainWindow(QMainWindow):
             f"{ev_id}: {Path(path).name}\n\nMD5     {hashes['md5']}\n"
             f"SHA-1   {hashes['sha1']}\nSHA-256 {hashes['sha256']}")
 
+    def _case_file(self) -> str | None:
+        """Path of the case database when it is a real file (not the in-memory sample)."""
+        return self.case_path if self.case_path and Path(self.case_path).is_file() else None
+
     def run_parsers(self) -> None:
+        """Run every parser in the background with a progress dialog.
+
+        A disk image can take many minutes; running it on the GUI thread made Windows mark
+        the window "Not Responding". The job uses its own database connection (SQLite
+        connections can't be shared between threads)."""
         runner = _parser_runner()
         if runner is None or self.db is None:
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            results = runner(self.db, examiner=self.case_info.examiner or None)
-        except Exception as e:  # noqa: BLE001
-            QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "Run parsers", f"Parser run failed:\n{e}")
+        examiner = self.case_info.examiner or None
+        case_file = self._case_file()
+        if case_file is None:  # in-memory case: small, and its connection can't be shared
+            self._parsers_done(runner(self.db, examiner=examiner))
             return
-        QApplication.restoreOverrideCursor()
+        self.db.conn.commit()  # nothing pending on this connection while the job writes
+        worker = TaskWorker(parent=self)
+
+        def job(report):
+            report(0, "Opening the evidence…")
+            db = CaseDB(case_file)
+            try:
+                return runner(db, examiner=examiner, progress=report,
+                              should_stop=lambda: worker.cancelled)
+            finally:
+                db.close()
+        worker.set_job(job)
+        self._run_task("Run parsers", worker, self._parsers_done)
+        # Cancel stops after the running parser; then show what was stored so far.
+        # Connected after _run_task so its release() has cleared self._task first.
+        worker.finished.connect(lambda: worker.cancelled and self._parsers_done(None))
+
+    def _parsers_done(self, results) -> None:
         self.reload_timeline()
+        if results is None:
+            self._log("Parsers run", "stopped by the user")
+            self.statusBar().showMessage("Parser run stopped. Events found so far are shown.",
+                                         8000)
+            return
         summary, details = parser_run_summary(results)
         self._log("Parsers run", summary)
         box = QMessageBox(self)
@@ -915,31 +944,67 @@ class MainWindow(QMainWindow):
         only_visible = dlg.only_visible.isChecked()
         artifacts = self.proxy.visible_artifacts() if only_visible else self.model.all_artifacts()
         filters = self.proxy.timeline_filter.describe() if only_visible else []
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            self._log(f"{fmt} report started", "; ".join(filters) or "all events")
-            data = build_report(self.case_info, artifacts, db=self.db, filters=filters,
-                                total_artifacts=total, verify_hashes=dlg.verify.isChecked(),
-                                bookmarks=self.model.bookmarks(), work_hours=self.work_hours)
+        self._log(f"{fmt} report started", "; ".join(filters) or "all events")
+        kwargs = dict(filters=filters, total_artifacts=total,
+                      verify_hashes=dlg.verify.isChecked(), bookmarks=self.model.bookmarks(),
+                      work_hours=self.work_hours)
+        case_info = self.case_info
+
+        def write(data, report=lambda _p, _m="": None) -> str:
             if fmt == "DOCX":
                 from uea.reporting.docx_report import write_docx
-                sha = write_docx(data, path)
-            elif fmt == "PDF":
-                sha = write_pdf(data, path)
-            else:
-                sha = write_html(data, path)
-        except Exception as e:  # noqa: BLE001
+                report(-1, "Writing the Word report…")
+                return write_docx(data, path)
+            report(-1, "Writing the HTML report…")
+            return write_html(data, path)
+
+        def finish(result) -> None:
+            data, sha = result
+            if sha is None:  # PDF is printed with Qt, which must run on the GUI thread
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    sha = write_pdf(data, path)
+                except Exception as e:  # noqa: BLE001
+                    QApplication.restoreOverrideCursor()
+                    QMessageBox.critical(self, "Export report",
+                                         f"Could not write the report:\n{e}")
+                    return
+                QApplication.restoreOverrideCursor()
+            bad = [e["evidence_id"] for e in data.evidence if e.get("verify") == "mismatch"]
+            if bad:
+                QMessageBox.warning(self, "Integrity warning",
+                                    "Hash MISMATCH for: " + ", ".join(bad) +
+                                    "\nThe evidence may have been altered. "
+                                    "See the section 'Evidence items and integrity'.")
+            self._exported(f"{fmt} report", path, len(artifacts), sha)
+
+        case_file = self._case_file()
+        if case_file is None:  # in-memory sample case: small, its connection can't be shared
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                data = build_report(case_info, artifacts, db=self.db, **kwargs)
+                result = (data, None if fmt == "PDF" else write(data))
+            except Exception as e:  # noqa: BLE001
+                QApplication.restoreOverrideCursor()
+                QMessageBox.critical(self, "Export report", f"Could not write the report:\n{e}")
+                return
             QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "Export report", f"Could not write the report:\n{e}")
+            finish(result)
             return
-        QApplication.restoreOverrideCursor()
-        bad = [e["evidence_id"] for e in data.evidence if e.get("verify") == "mismatch"]
-        if bad:
-            QMessageBox.warning(self, "Integrity warning",
-                                "Hash MISMATCH for: " + ", ".join(bad) +
-                                "\nThe evidence may have been altered. "
-                                "See the section 'Evidence items and integrity'.")
-        self._exported(f"{fmt} report", path, len(artifacts), sha)
+
+        # Re-hashing a disk image and writing a big report take minutes: do it in the
+        # background so the window stays responsive and shows what it is doing.
+        self.db.conn.commit()
+
+        def job(report):
+            report(-1, "Collecting the case details…")
+            db = CaseDB(case_file)
+            try:
+                data = build_report(case_info, artifacts, db=db, progress=report, **kwargs)
+            finally:
+                db.close()
+            return data, (None if fmt == "PDF" else write(data, report))
+        self._run_task(f"{fmt} report", TaskWorker(job, self), finish)
 
     def export_data(self, fmt: str) -> None:
         if self.db is None:

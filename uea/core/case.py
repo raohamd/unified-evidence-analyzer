@@ -143,11 +143,14 @@ class Case:
 
     def run_parsers(self, evidence_id: str, only: list[str] | None = None,
                     on_result: Callable[[ParserResult], None] | None = None,
-                    examiner: str | None = None) -> list[ParserResult]:
+                    examiner: str | None = None,
+                    on_start: Callable[[ParserInfo, int, int], None] | None = None,
+                    should_stop: Callable[[], bool] | None = None) -> list[ParserResult]:
         """Run every (or the selected) parser on one evidence item and store artifacts.
 
         Running a parser again replaces its earlier artifacts, so nothing is duplicated. If it
-        fails, the earlier artifacts are kept.
+        fails, the earlier artifacts are kept. ``on_start(info, index, count)`` is called before
+        each parser; ``should_stop()`` is checked between parsers (the GUI's Cancel button).
         """
         examiner = examiner or self.examiner
         selected = [p for p in self.parsers()
@@ -156,8 +159,14 @@ class Case:
         self.db.log_custody("Parsing started", evidence_id, examiner,
                             f"{len(selected)} parser(s), read-only access")
         results = []
+        stopped = False
         with self.open_evidence(evidence_id) as ev:
-            for info in selected:
+            for i, info in enumerate(selected):
+                if should_stop and should_stop():
+                    stopped = True
+                    break
+                if on_start:
+                    on_start(info, i, len(selected))
                 run_id = self.db.start_parser_run(evidence_id, info.module)
                 res = run_parser(info, ev, evidence_id)
                 if res.status == "ok":
@@ -174,7 +183,9 @@ class Case:
         warned = sum(bool(r.warnings) for r in results)
         self.db.log_custody("Parsing finished", evidence_id, examiner,
                             f"{total} artifacts, {errors} parser error(s)"
-                            + (f", {warned} parser(s) with warnings" if warned else ""))
+                            + (f", {warned} parser(s) with warnings" if warned else "")
+                            + (f", stopped by the user after {len(results)} of "
+                               f"{len(selected)} parser(s)" if stopped else ""))
         return results
 
     # ------------------------------------------------------------------ file contents
