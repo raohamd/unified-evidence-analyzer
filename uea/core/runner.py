@@ -139,21 +139,33 @@ def _run(info: ParserInfo, ev: Evidence, evidence_id: str, t0: float,
 PARSABLE_KINDS = ("raw", "e01", "folder", "zip", "tar", "android_backup")
 
 
-def run_all(db, examiner: str | None = None) -> list[tuple[str, ParserResult]]:
+def run_all(db, examiner: str | None = None,
+            progress: Callable[[int, str], None] | None = None,
+            should_stop: Callable[[], bool] | None = None) -> list[tuple[str, ParserResult]]:
     """Run every parser on every parsable evidence item of an open ``CaseDB``.
 
     Used by the GUI, which works on the database directly. Returns (evidence_id, result)
     pairs; an evidence item that cannot be opened gives one "error" result.
+    ``progress(percent, message)`` reports which parser is running; ``should_stop()`` is
+    checked between parsers.
     """
     from uea.core.case import Case, CaseError  # here: case.py imports this module
 
     case = Case(db.path.parent, db)
     out: list[tuple[str, ParserResult]] = []
-    for rec in db.list_evidence():
-        if rec.kind not in PARSABLE_KINDS:
-            continue
+    items = [rec for rec in db.list_evidence() if rec.kind in PARSABLE_KINDS]
+    for n, rec in enumerate(items):
+        if should_stop and should_stop():
+            break
+
+        def started(info, i, count, n=n, rec=rec):
+            if progress:
+                pct = int(100 * (n + i / max(count, 1)) / len(items))
+                progress(pct, f"{rec.evidence_id} ({n + 1} of {len(items)}): "
+                              f"parser {i + 1} of {count}, {info.name}")
         try:
-            for res in case.run_parsers(rec.evidence_id, examiner=examiner):
+            for res in case.run_parsers(rec.evidence_id, examiner=examiner,
+                                        on_start=started, should_stop=should_stop):
                 out.append((rec.evidence_id, res))
         except CaseError as e:
             out.append((rec.evidence_id, ParserResult("(open evidence)", "error", error=str(e))))

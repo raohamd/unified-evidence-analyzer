@@ -111,3 +111,64 @@ def test_worker_reports_errors(qtbot):
         worker.start()
     assert sig.args == ["bad file"]
     worker.wait(2000)
+
+
+class _FakeReportDialog:
+    """Stands in for the report options dialog (which waits for a click)."""
+
+    def __init__(self, info, *_a):
+        self._info = info
+        self.only_visible = self.verify = type("B", (), {"isChecked": lambda _s: True})()
+
+    def exec(self):
+        return True
+
+    def case_info(self):
+        return self._info
+
+
+def _real_case(tmp_path, samples):
+    from uea.core.case import Case
+
+    case = Case.create(tmp_path / "CASE-GUI", "GUI case", "Hamd")
+    case.add_evidence(samples["dir"] / "windows_c_drive")
+    db_path = str(case.db.path)
+    case.close()
+    return db_path
+
+
+def test_parsers_and_report_run_in_background(win, qtbot, monkeypatch, tmp_path, samples):
+    """Parsing and the report used to run on the GUI thread, so Windows showed the window as
+    "Not Responding" on real disk images. Both must now run as background tasks."""
+    monkeypatch.setattr(mw.QMessageBox, "exec", lambda *_a: 0)
+    win.open_case_path(_real_case(tmp_path, samples))
+    qtbot.waitUntil(lambda: win._task is None, timeout=5000)
+    assert win.model.rowCount() == 0
+
+    win.run_parsers()
+    assert win._task is not None  # returned at once; the parsers run in a worker thread
+    qtbot.waitUntil(lambda: win._task is None and win.model.rowCount() > 0, timeout=30000)
+    assert any("Prefetch" in (win.model.artifact(i).source_path or "")
+               for i in range(win.model.rowCount()))
+
+    out = tmp_path / "report.html"
+    monkeypatch.setattr(mw, "ReportDialog", _FakeReportDialog)
+    monkeypatch.setattr(win, "_save_path", lambda *_a: str(out))
+    win.export_report("HTML")
+    assert win._task is not None
+    qtbot.waitUntil(lambda: win._task is None and out.exists(), timeout=30000)
+    assert "SHA-256 re-computed and matches" in out.read_text(encoding="utf-8")
+
+
+def test_parser_run_can_be_stopped(tmp_path, samples):
+    from uea.core import runner
+    from uea.core.case_db import CaseDB
+
+    db = CaseDB(_real_case(tmp_path, samples))
+    seen = []
+    results = runner.run_all(db, progress=lambda p, m: seen.append(m),
+                             should_stop=lambda: len(seen) >= 3)
+    assert len(results) == 3 and len(seen) == 3
+    assert "parser 1 of" in seen[0]
+    assert "stopped by the user" in db.custody()[-1]["notes"]
+    db.close()
