@@ -140,9 +140,9 @@ def detect_kind(path: str | Path) -> str:
         return "android_backup"
     if head.startswith(ZIP_SIGNATURE):
         return "zip"
+    # E01 is only ever decided by its signature: a raw image saved as disk.E01 (or an
+    # E01 saved as disk.001) must still open with the right library.
     suffix = p.suffix.lower()
-    if suffix in {".e01", ".ex01"}:
-        return "e01"
     if suffix == ".ab":
         return "android_backup"
     if suffix in {".tar", ".tgz", ".gz"} and tarfile.is_tarfile(p):

@@ -126,3 +126,12 @@ def test_only_first_segment_starts_a_split_set(tmp_path):
     assert split_raw_segments(tmp_path / "d.001") == [tmp_path / "d.001", tmp_path / "d.002"]
     assert split_raw_segments(tmp_path / "d.002") == [tmp_path / "d.002"]
     assert split_raw_segments(tmp_path / "d.dd") == [tmp_path / "d.dd"]
+
+
+def test_raw_named_e01_opens_as_raw(samples, tmp_path):
+    """A raw image renamed to .E01 has no EWF signature, so it is raw, not e01."""
+    path = tmp_path / "Siezed_Evidence.E01"
+    shutil.copy(samples["dir"] / "usb_stick.dd", path)
+    assert detect_kind(path) == "raw"
+    with open_evidence(path) as ev:
+        assert ev.read_file("/README.TXT") == b"Bob's USB stick\r\n"
