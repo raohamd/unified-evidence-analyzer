@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 from uea import __version__
 from uea.core.artifact import Artifact
 from uea.core.case_db import CaseDB, EvidenceRecord, utcnow
-from uea.core.evidence import detect_kind
+from uea.core.evidence import EvidenceError, detect_kind, open_evidence
 from uea.gui.conclusions import ConclusionsEditor
 from uea.gui.dialogs import HashWorker, ReportDialog
 from uea.gui.filter_panel import FilterPanel
@@ -492,7 +492,8 @@ class MainWindow(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Add evidence", str(Path("evidence").resolve()),
-            "Evidence (*.E01 *.e01 *.Ex01 *.dd *.raw *.img *.ab *.tar *.zip);;All files (*)")
+            "Evidence (*.E01 *.e01 *.Ex01 *.001 *.dd *.raw *.img *.bin *.ab *.tar *.zip);;"
+            "All files (*)")
         if not path:
             return
         progress = QProgressDialog(f"Hashing {Path(path).name}…", "Cancel", 0, 100, self)
@@ -524,9 +525,19 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 self._log("Duplicate evidence not added", f"{path} = {same[0].evidence_id}")
                 return
+        kind = detect_kind(path)
+        try:  # fail now, not later as "0 events" after Run parsers (the CLI does the same)
+            with open_evidence(path, kind=kind):
+                pass
+        except (EvidenceError, OSError) as e:
+            QMessageBox.warning(self, "Add evidence",
+                                f"{Path(path).name} could not be opened as {kind} evidence, "
+                                f"so it was not added.\n\n{e}")
+            self._log("Evidence not added", f"{path}: {e}")
+            return
         ev_id = self.db.next_evidence_id()
         self.db.add_evidence(EvidenceRecord(
-            evidence_id=ev_id, path=path, kind=detect_kind(path), md5=hashes["md5"],
+            evidence_id=ev_id, path=path, kind=kind, md5=hashes["md5"],
             sha1=hashes["sha1"], sha256=hashes["sha256"], added_at=utcnow(),
             size_bytes=Path(path).stat().st_size, examiner=self.case_info.examiner or None,
         ))

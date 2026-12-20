@@ -7,6 +7,7 @@ re-hashed on demand to prove it has not changed (``verify``).
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,28 +60,80 @@ def hash_folder(path: str | Path,
     return {a: hashlib.new(a, manifest).hexdigest() for a in algorithms}
 
 
+EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
+# Segment names libewf can glob: .E01/.e01, .Ex01, .s01 (SMART), .L01, .Lx01 ...
+_EWF_SUFFIX = re.compile(r"\.(?:[els]x?)[0-9a-z]{2}", re.IGNORECASE)
+# Split raw segments as FTK Imager and similar tools name them: disk.001, disk.002, ...
+_SPLIT_RAW_SUFFIX = re.compile(r"\.(\d{3,})")
+
+
+def is_ewf(path: str | Path) -> bool:
+    """True if the file starts with the EWF (E01) signature, whatever its name."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(EWF_SIGNATURE)) == EWF_SIGNATURE
+    except OSError:
+        return False
+
+
+def ewf_segments(path: str | Path) -> list[Path]:
+    """The segment files of an E01 set, in order.
+
+    libewf can only find the other segments when the first one has an EWF-style name
+    (.E01, .Ex01, .s01, ...). Any other name, e.g. an E01 saved as disk.001, is opened
+    on its own instead of failing in pyewf.glob.
+    """
+    p = Path(path)
+    if not _EWF_SUFFIX.fullmatch(p.suffix):
+        return [p]
+    try:
+        import pyewf
+        return [Path(f) for f in pyewf.glob(str(p))] or [p]
+    except Exception:  # noqa: BLE001 - ImportError, or pyewf's IOError on an odd name
+        return [p]
+
+
+def split_raw_segments(path: str | Path) -> list[Path]:
+    """The pieces of a split raw image (disk.001, disk.002, ...), in order.
+
+    Starting from the .001 file, following segments are collected while they exist.
+    Any other file is a single-segment image.
+    """
+    p = Path(path)
+    m = _SPLIT_RAW_SUFFIX.fullmatch(p.suffix)
+    if not m or int(m.group(1)) != 1:
+        return [p]
+    width = len(m.group(1))
+    segments = [p]
+    n = 2
+    while True:
+        nxt = p.with_suffix(f".{n:0{width}d}")
+        if not nxt.is_file():
+            break
+        segments.append(nxt)
+        n += 1
+    return segments
+
+
 def evidence_files(path: str | Path) -> list[Path]:
     """Every file that belongs to one evidence item.
 
-    A split E01 image (disk.E01, disk.E02, ...) is one item made of several files.
+    A split E01 image (disk.E01, disk.E02, ...) or split raw image (disk.001, disk.002,
+    ...) is one item made of several files. E01 is recognised by its signature.
     """
     p = Path(path)
     if p.is_dir():
         return [f for f in p.rglob("*") if f.is_file()]
-    if p.suffix.lower() in {".e01", ".ex01"}:
-        try:
-            import pyewf
-            return [Path(f) for f in pyewf.glob(str(p))] or [p]
-        except (ImportError, OSError):
-            return [p]
-    return [p]
+    if is_ewf(p):
+        return ewf_segments(p)
+    return split_raw_segments(p)
 
 
 def hash_evidence(path: str | Path, algorithms: tuple[str, ...] = DEFAULT_ALGORITHMS,
                   progress: ProgressFn | None = None) -> dict[str, str]:
-    """Hash any evidence source: a file (image/backup), a split E01 set or a folder.
+    """Hash any evidence source: a file (image/backup), a split E01/raw set or a folder.
 
-    For a split E01 the segments are hashed in order as one continuous stream.
+    For a split image the segments are hashed in order as one continuous stream.
     """
     p = Path(path)
     if p.is_dir():
