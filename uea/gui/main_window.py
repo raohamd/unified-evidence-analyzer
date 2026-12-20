@@ -492,7 +492,8 @@ class MainWindow(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Add evidence", str(Path("evidence").resolve()),
-            "Evidence (*.E01 *.e01 *.Ex01 *.dd *.raw *.img *.ab *.tar *.zip);;All files (*)")
+            "Evidence (*.E01 *.e01 *.Ex01 *.001 *.dd *.raw *.img *.bin *.ab *.tar *.zip);;"
+            "All files (*)")
         if not path:
             return
         progress = QProgressDialog(f"Hashing {Path(path).name}…", "Cancel", 0, 100, self)

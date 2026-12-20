@@ -26,6 +26,7 @@ written to.
 
 from __future__ import annotations
 
+import bisect
 import fnmatch
 import hashlib
 import io
@@ -44,7 +45,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
-EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
+from uea.core.hashing import EWF_SIGNATURE, ewf_segments, split_raw_segments
+
 AB_SIGNATURE = b"ANDROID BACKUP\n"
 ZIP_SIGNATURE = b"PK\x03\x04"
 
@@ -417,7 +419,7 @@ def _tsk():
 
 
 def _ewf_img_info(path: Path):
-    """Wrap an E01 set (path.E01, .E02, ...) as a pytsk3 image."""
+    """Wrap an E01 set (path.E01, .E02, ...; or one E01 file with any name) as a pytsk3 image."""
     pytsk3 = _tsk()
     try:
         import pyewf
@@ -449,8 +451,61 @@ def _ewf_img_info(path: Path):
             return self._h.get_media_size()
 
     handle = pyewf.handle()
-    handle.open(pyewf.glob(str(path)))
+    handle.open([str(s) for s in ewf_segments(path)])
     return EWFImgInfo(handle)
+
+
+class SplitRawReader:
+    """Reads a split raw image (disk.001, disk.002, ...) as one continuous disk."""
+
+    def __init__(self, segments: list[Path]):
+        self.segments = [Path(s) for s in segments]
+        self._files = [open(s, "rb") for s in self.segments]  # noqa: SIM115 - closed in close()
+        self._sizes = [s.stat().st_size for s in self.segments]
+        self._starts = [sum(self._sizes[:i]) for i in range(len(self._sizes))]
+        self.size = sum(self._sizes)
+
+    def read(self, offset: int, size: int) -> bytes:
+        out = bytearray()
+        size = max(0, min(size, self.size - offset))
+        i = max(bisect.bisect_right(self._starts, offset) - 1, 0)
+        while size > 0 and i < len(self._files):
+            inner = offset - self._starts[i]
+            take = min(size, self._sizes[i] - inner)
+            if take > 0:
+                f = self._files[i]
+                f.seek(inner)
+                chunk = f.read(take)
+                out += chunk
+                offset += len(chunk)
+                size -= len(chunk)
+            i += 1
+        return bytes(out)
+
+    def close(self) -> None:
+        for f in self._files:
+            f.close()
+
+
+def _split_raw_img_info(segments: list[Path]):
+    """Wrap a split raw set as a pytsk3 image."""
+    pytsk3 = _tsk()
+    reader = SplitRawReader(segments)
+
+    class SplitRawImgInfo(pytsk3.Img_Info):
+        def __init__(self):
+            super().__init__(url="", type=pytsk3.TSK_IMG_TYPE_EXTERNAL)
+
+        def close(self):
+            reader.close()
+
+        def read(self, offset, size):
+            return reader.read(offset, size)
+
+        def get_size(self):
+            return reader.size
+
+    return SplitRawImgInfo()
 
 
 def _enum_name(enum_cls, value, prefix: str) -> str:
@@ -487,7 +542,11 @@ class DiskImageEvidence(Evidence):
             if kind == "e01":
                 self.img = _ewf_img_info(self.path)
             else:
-                self.img = pytsk3.Img_Info(str(self.path))
+                segments = split_raw_segments(self.path)
+                if len(segments) > 1:
+                    self.img = _split_raw_img_info(segments)
+                else:
+                    self.img = pytsk3.Img_Info(str(self.path))
         except OSError as e:
             raise EvidenceError(f"Cannot open image {self.path}: {e}") from e
         self.partitions: list[Partition] = []
